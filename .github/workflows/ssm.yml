@@ -1,0 +1,68 @@
+name: ssm
+
+on:
+  schedule:
+    - cron: '0 */3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: boil-ssm
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  ssm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: pub
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install -q numpy
+
+      - name: Clone private src
+        env:
+          SRC_DEPLOY_KEY: ${{ secrets.SRC_DEPLOY_KEY }}
+          SRC_REPO: ${{ secrets.SRC_REPO }}
+        run: |
+          set +x
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SRC_DEPLOY_KEY" > ~/.ssh/src_key
+          chmod 600 ~/.ssh/src_key
+          GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git clone -q "git@github.com:${SRC_REPO}.git" src
+
+      - name: Run 1000 Linear SSM trials and merge Top-100 elites
+        run: python src/scripts/ssm_run.py --src-dir src --out pub/data/latest.json --trials 1000 --top-k 100
+
+      - name: Push elites to private src
+        run: |
+          set +x
+          cd src
+          git config user.name "boil-ssm-bot"
+          git config user.email "boil-ssm-bot@users.noreply.github.com"
+          git add data/elites.json
+          if ! git diff --cached --quiet; then
+            git commit -q -m "Update Top-100 elites $(date -u +%FT%TZ)"
+            GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git push -q
+          fi
+
+      - name: Push latest.json to public Pages
+        run: |
+          cd pub
+          git config user.name "boil-ssm-bot"
+          git config user.email "boil-ssm-bot@users.noreply.github.com"
+          git add data/latest.json
+          if ! git diff --cached --quiet; then
+            git commit -q -m "data $(date -u +%FT%TZ)"
+            git push -q
+          fi
+
+      - if: always()
+        run: rm -f ~/.ssh/src_key

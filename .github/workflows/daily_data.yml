@@ -1,0 +1,48 @@
+name: daily_data
+
+on:
+  schedule:
+    - cron: '0 21 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: boil-ssm
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Clone private src
+        env:
+          SRC_DEPLOY_KEY: ${{ secrets.SRC_DEPLOY_KEY }}
+          SRC_REPO: ${{ secrets.SRC_REPO }}
+        run: |
+          set +x
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SRC_DEPLOY_KEY" > ~/.ssh/src_key
+          chmod 600 ~/.ssh/src_key
+          GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git clone -q "git@github.com:${SRC_REPO}.git" src
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Update BOIL and KOLD daily CSVs
+        run: python src/scripts/fetch_daily.py
+
+      - name: Push updated CSVs to private src
+        run: |
+          set +x
+          cd src
+          git config user.name "boil-ssm-bot"
+          git config user.email "boil-ssm-bot@users.noreply.github.com"
+          git add data/boil_daily.csv data/kold_daily.csv
+          if ! git diff --cached --quiet; then
+            git commit -q -m "Daily bars $(date -u +%FT%TZ)"
+            GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git push -q
+          fi
+
+      - if: always()
+        run: rm -f ~/.ssh/src_key
