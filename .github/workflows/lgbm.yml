@@ -44,7 +44,7 @@ jobs:
           GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git clone -q "git@github.com:${SRC_REPO}.git" src
 
       - name: Run LGBM-SSM trials (with plateau loop), fit 6-horizon DP criteria, and merge Top-500 elites
-        run: PYTHONPATH=src/scripts python src/scripts/lgbm_ssm_run.py --src-dir src --out pub/data/lgbm_latest.json --trials "${{ inputs.trials || '1500' }}" --max-rounds 6 --plateau-pct 2.0 --top-k 500 --pool-max 50000
+        run: PYTHONPATH=src/scripts python src/scripts/lgbm_ssm_run.py --src-dir src --out pub/data/lgbm_latest.json --trials "${{ inputs.trials || '1500' }}" --max-rounds 12 --plateau-pct 2.0 --top-k 500 --pool-max 50000
 
       - name: Push lgbm_elites and lgbm_pool to private src
         run: |
