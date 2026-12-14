@@ -49,14 +49,14 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
 <body>
 <div class="wrap">
   <div class="top">
-    <h1>BOIL Linear SSM Top-100 · 시가→종가 예측 분포</h1>
+    <h1 id="page-title">BOIL Linear SSM Top-500 · 시가→종가 예측 분포</h1>
     <div class="meta" id="hdr-meta">불러오는 중…</div>
   </div>
 
   <div class="grid2">
     <div class="panel">
       <div class="ph">
-        <h2>오늘 예측 분포 (Top-100 우수군)</h2>
+        <h2 id="dist-title">오늘 예측 분포 (Top-500 우수군)</h2>
         <span class="meta" id="today-meta"></span>
       </div>
       <div class="kpis" id="kpis"></div>
@@ -75,7 +75,26 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
 
   <div class="panel">
     <div class="ph">
-      <h2>우수군 랭킹 Top-100 (전체 데이터 수익률·샤프 기준)</h2>
+      <h2>예측 히스토리</h2>
+      <span class="meta" id="hist-meta"></span>
+    </div>
+    <div class="tbl-wrap" style="max-height:320px">
+      <table>
+        <thead>
+          <tr>
+            <th>회차</th><th>생성 시각 (KST)</th><th>대상일 · 모드</th><th>기준가</th>
+            <th>Long / Short</th><th>투입률 중앙값</th><th>투입률 평균 (P10~P90)</th>
+            <th>예측(bp)</th><th>Top1 샤프</th><th>실제 시가→종가</th>
+          </tr>
+        </thead>
+        <tbody id="hist-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="ph">
+      <h2 id="tbl-title">우수군 랭킹 Top-500 (전체 데이터 수익률·샤프 기준)</h2>
       <span class="meta" id="tbl-meta"></span>
     </div>
     <div class="tbl-wrap">
@@ -187,8 +206,40 @@ function render(D) {
     <div class="kpi"><span class="k">투입률 평균</span><span class="v num ${meanCls}">${meanA >= 0 ? '+' : ''}${meanA}%</span></div>
     <div class="kpi"><span class="k">투입률 P10 ~ P90</span><span class="v num" style="font-size:14px">${t.p10_alloc_pct ?? t.p10_bp}% ~ ${t.p90_alloc_pct ?? t.p90_bp}%</span></div>`;
   $('ls-bar').style.width = (t.long_pct ?? 50) + '%';
+  const topK = D.top_k || (D.elites || []).length || 500;
+  $('page-title').textContent = `BOIL Linear SSM Top-${topK} · 시가→종가 예측 분포`;
+  $('dist-title').textContent = `오늘 예측 분포 (Top-${topK} 우수군)`;
+  $('tbl-title').textContent = `우수군 랭킹 Top-${topK} (전체 데이터 수익률·샤프 기준)`;
   $('px-meta').textContent = `BOIL ${D.data.last_boil_close} · KOLD ${D.data.last_kold_close}`;
-  $('tbl-meta').textContent = `상위 ${D.elites.length}개 우수군`;
+  $('tbl-meta').textContent = `상위 ${(D.elites || []).length}개 우수군`;
+
+  const hist = D.history || [];
+  $('hist-meta').textContent = `누적 ${hist.length}건`;
+  $('hist-body').innerHTML = hist.length ? hist.map((h) => {
+    const med = h.median_alloc_pct ?? 0;
+    const mean = h.mean_alloc_pct ?? 0;
+    const mc = med >= 0 ? 'up' : 'down';
+    const modeLabel = h.mode === 'live_open' ? '실시간 시가' : '예상';
+    const act = h.actual_oc_pct == null
+      ? '<span style="color:var(--muted)">대기</span>'
+      : (() => {
+          const ok = (med >= 0 && h.actual_oc_pct >= 0) || (med < 0 && h.actual_oc_pct < 0);
+          const ac = h.actual_oc_pct >= 0 ? 'up' : 'down';
+          return `<span class="${ac}">${h.actual_oc_pct >= 0 ? '+' : ''}${h.actual_oc_pct}%</span> ${ok ? '✓' : '✗'}`;
+        })();
+    return `<tr>
+      <td class="num">#${h.run}</td>
+      <td class="num">${kst(h.generated_at)}</td>
+      <td>${esc(h.target_date)} · ${modeLabel}</td>
+      <td class="num">${h.boil_open ?? '-'}</td>
+      <td class="num"><span class="up">${h.long_count}</span> / <span class="down">${h.short_count}</span> (${h.long_pct}%)</td>
+      <td class="num ${mc}"><b>${med >= 0 ? '+' : ''}${med}%</b></td>
+      <td class="num">${mean >= 0 ? '+' : ''}${mean}% (${h.p10_alloc_pct}%~${h.p90_alloc_pct}%)</td>
+      <td class="num">${h.median_bp >= 0 ? '+' : ''}${h.median_bp}bp</td>
+      <td class="num">${Number(h.top1_sharpe ?? 0).toFixed(3)}</td>
+      <td class="num">${act}</td>
+    </tr>`;
+  }).join('') : '<tr><td colspan="10" style="text-align:center;color:var(--muted)">기록 대기 중</td></tr>';
 
   drawDist(t);
   drawPrice(D.series || []);
@@ -197,10 +248,11 @@ function render(D) {
     const alloc = e.today_alloc_pct ?? 0;
     const pc = alloc >= 0 ? 'long' : 'short';
     const ps = `${alloc >= 0 ? '+' : ''}${alloc}% (${e.today_ret_bp >= 0 ? '+' : ''}${e.today_ret_bp}bp)`;
+    const augTxt = e.aug_copies ? ` · aug=${e.aug_copies}x/${e.aug_noise}` : '';
     return `<tr>
       <td class="num">${e.rank}</td>
       <td class="num">${e.w0_date} ~ ${e.w1_date}</td>
-      <td title="${esc((e.features || []).join(', '))} | coef=${esc(JSON.stringify(e.cubic_coef))}">a=${e.a} · l2=${e.l2} · f=${(e.features || []).length}</td>
+      <td title="${esc((e.features || []).join(', '))} | coef=${esc(JSON.stringify(e.cubic_coef))}">a=${e.a} · l2=${e.l2} · f=${(e.features || []).length}${augTxt}</td>
       <td class="num"><b>${e.sharpe.toFixed(3)}</b></td>
       <td class="num ${e.total_ret_pct >= 0 ? 'up' : 'down'}">${e.total_ret_pct >= 0 ? '+' : ''}${e.total_ret_pct.toLocaleString()}%</td>
       <td class="num">${(e.hit * 100).toFixed(1)}%</td>
