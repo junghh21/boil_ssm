@@ -263,7 +263,7 @@ function drawPrice(series, today, history) {
     const med = base * (1 + (h.median_bp ?? 0) / 10000);
     const lo = base * (1 + ((h.p10_bp ?? (h.median_bp ?? 0) - 150)) / 10000);
     const hi = base * (1 + ((h.p90_bp ?? (h.median_bp ?? 0) + 150)) / 10000);
-    return { t, base, med, lo, hi, isLong: (h.median_alloc_pct ?? 0) >= 0, run: h.run };
+    return { t, base, med, lo, hi, isLong: (h.median_alloc_pct ?? 0) >= 0, alloc: h.median_alloc_pct ?? 0, run: h.run };
   }).filter(Boolean);
 
   const todayBase = Number(today?.boil_open || today?.boil_prev_close || pts.at(-1).bc);
@@ -304,16 +304,19 @@ function drawPrice(series, today, history) {
     const x = X(h.t) + 9, hc = h.isLong ? 'var(--up)' : 'var(--down)';
     const ym = Y(h.med), yb = Y(h.base);
     const barPt = Object.values(ptByDate).find((p) => Math.abs(p.t - h.t) < dayMs * 0.5);
-    let badge = '';
+    const allocStr = `${h.alloc >= 0 ? '+' : ''}${h.alloc}%`;
+    let badge = allocStr;
+    let bCol = hc;
     if (barPt) {
       const ok = h.isLong === (barPt.bc >= barPt.bo);
-      badge = `<text x="${x.toFixed(1)}" y="${Math.min(H - B - 4, Math.max(T + 28, Y(h.lo) + 11)).toFixed(1)}" text-anchor="middle" style="fill:${ok ? 'var(--up)' : 'var(--down)'};font-size:10px;font-weight:700">${ok ? '✓' : '✗'}</text>`;
+      badge = `${allocStr} ${ok ? '✓' : '✗'}`;
+      bCol = ok ? 'var(--up)' : 'var(--down)';
     }
     return `<g opacity=".92">
       <line x1="${(x - 9).toFixed(1)}" x2="${x.toFixed(1)}" y1="${yb.toFixed(1)}" y2="${ym.toFixed(1)}" stroke="${hc}" stroke-width="1.2" stroke-dasharray="2 2" opacity=".7"/>
       <line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${Y(h.hi).toFixed(1)}" y2="${Y(h.lo).toFixed(1)}" stroke="${hc}" stroke-width="2.4" stroke-linecap="round"/>
       <polygon points="${x.toFixed(1)},${(ym - 4.5).toFixed(1)} ${(x + 4.5).toFixed(1)},${ym.toFixed(1)} ${x.toFixed(1)},${(ym + 4.5).toFixed(1)} ${(x - 4.5).toFixed(1)},${ym.toFixed(1)}" fill="${hc}" stroke="var(--surface)" stroke-width="1"/>
-      ${badge}
+      <text x="${x.toFixed(1)}" y="${Math.min(H - B - 4, Math.max(T + 28, Y(h.lo) + 12)).toFixed(1)}" text-anchor="middle" style="fill:${bCol};font-size:9.5px;font-weight:700">${badge}</text>
     </g>`;
   }).join('');
 
@@ -340,12 +343,13 @@ function drawPrice(series, today, history) {
       `${xc.toFixed(1)},${Y(vLo).toFixed(1)}`,
     ].join(' ');
     const yMed = Y(todayMed);
+    const tAlloc = today?.median_alloc_pct ?? 0;
     todaySvg = `<g>
       <line x1="${X(lastBarT).toFixed(1)}" x2="${xc.toFixed(1)}" y1="${Y(pts.at(-1).bc).toFixed(1)}" y2="${yMed.toFixed(1)}" stroke="${tc}" stroke-width="1.5" stroke-dasharray="3 3"/>
       <polygon points="${polyPts}" fill="${tc}" fill-opacity=".22" stroke="${tc}" stroke-width="1.4"/>
       <line x1="${(xc - 4).toFixed(1)}" x2="${(xc + 10).toFixed(1)}" y1="${yMed.toFixed(1)}" y2="${yMed.toFixed(1)}" stroke="${tc}" stroke-width="2.2"/>
       <circle cx="${xc.toFixed(1)}" cy="${yMed.toFixed(1)}" r="3.8" fill="${tc}" stroke="#fff" stroke-width="1.2"/>
-      <text x="${xc.toFixed(1)}" y="${T + 10}" text-anchor="middle" style="fill:${tc};font-weight:700;font-size:10px">예측(${todayVals.length})</text>
+      <text x="${xc.toFixed(1)}" y="${T + 10}" text-anchor="middle" style="fill:${tc};font-weight:700;font-size:10px">예측 ${tAlloc >= 0 ? '+' : ''}${tAlloc}%</text>
     </g>`;
   }
 
