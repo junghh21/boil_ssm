@@ -1,0 +1,48 @@
+name: zero_leak_wf6m
+
+on:
+  workflow_dispatch:
+
+jobs:
+  wf6m:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - model: linear
+            trials: 15000
+          - model: nonlinear
+            trials: 15000
+          - model: lgbm_ssm
+            trials: 3000
+          - model: lgbm_pure
+            trials: 3000
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: pub
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install -q numpy lightgbm korean-lunar-calendar
+
+      - name: Clone private src
+        env:
+          SRC_DEPLOY_KEY: ${{ secrets.SRC_DEPLOY_KEY }}
+          SRC_REPO: ${{ secrets.SRC_REPO }}
+        run: |
+          set +x
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SRC_DEPLOY_KEY" > ~/.ssh/src_key
+          chmod 600 ~/.ssh/src_key
+          GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git clone -q "git@github.com:${SRC_REPO}.git" src
+
+      - name: Run zero-selection-bias 6m walk-forward
+        run: PYTHONPATH=src/scripts python src/scripts/zero_leak_wf6m.py --src-dir src --model "${{ matrix.model }}" --trials "${{ matrix.trials }}" --wf-days 126
+
+      - if: always()
+        run: rm -f ~/.ssh/src_key
