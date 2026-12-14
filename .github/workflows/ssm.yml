@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - run: pip install -q numpy
+      - run: pip install -q numpy korean-lunar-calendar
 
       - name: Clone private src
         env:
