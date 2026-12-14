@@ -75,6 +75,16 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
 
   <div class="panel">
     <div class="ph">
+      <h2>우수 평가 기준 (이전 1년 운영 최고 샤프 피팅)</h2>
+      <span class="meta" id="crit-meta"></span>
+    </div>
+    <div class="kpis" id="crit-kpis"></div>
+    <div class="meta" id="crit-weights" style="display:flex;gap:10px;flex-wrap:wrap"></div>
+    <svg id="crit-svg" height="190" role="img" aria-label="이전 1년 평가 기준 운영 수익곡선"></svg>
+  </div>
+
+  <div class="panel">
+    <div class="ph">
       <h2>예측 히스토리 · 적중률</h2>
       <span class="meta" id="hist-meta"></span>
     </div>
@@ -103,7 +113,7 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
         <thead>
           <tr>
             <th>#</th><th>학습 구간</th><th>파라미터 / 특성</th><th>생존</th>
-            <th>샤프 (3차 피팅)</th><th>누적수익률</th><th>적중률</th><th>오늘 투입률 (예측)</th>
+            <th>평가점수</th><th>샤프 (3차 피팅)</th><th>누적수익률</th><th>적중률</th><th>오늘 투입률 (예측)</th>
           </tr>
         </thead>
         <tbody id="tbody"></tbody>
@@ -124,6 +134,45 @@ const ageLabel = (iso) => {
   if (h < 48) return `${h}시간`;
   return `${Math.floor(h / 24)}일`;
 };
+
+function drawCriterion(crit) {
+  const sim = crit?.sim_1y, w = crit?.weights;
+  if (!sim || !w) return;
+  const imp = sim.sharpe - sim.baseline_sharpe;
+  $('crit-meta').textContent = `${sim.start_date} ~ ${sim.end_date} (${sim.days}거래일 · 상위 ${sim.k_ensemble}개 앙상블 운영)`;
+  $('crit-kpis').innerHTML = `
+    <div class="kpi"><span class="k">1년 운영 샤프 (vs 기본)</span><span class="v num up">${sim.sharpe.toFixed(3)} <span style="font-size:12px;color:var(--muted)">(${sim.baseline_sharpe.toFixed(3)}, ${imp >= 0 ? '+' : ''}${imp.toFixed(3)})</span></span></div>
+    <div class="kpi"><span class="k">1년 누적수익률 (vs 기본)</span><span class="v num ${sim.total_ret_pct >= 0 ? 'up' : 'down'}">${sim.total_ret_pct >= 0 ? '+' : ''}${sim.total_ret_pct}% <span style="font-size:12px;color:var(--muted)">(${sim.baseline_ret_pct >= 0 ? '+' : ''}${sim.baseline_ret_pct}%)</span></span></div>
+    <div class="kpi"><span class="k">1년 일별 적중률</span><span class="v num">${(sim.hit * 100).toFixed(1)}%</span></div>
+    <div class="kpi"><span class="k">1년 최대낙폭 (MDD)</span><span class="v num down">-${sim.max_dd_pct}%</span></div>`;
+  const labels = [
+    ['sharpe', '전체 샤프'],
+    ['recent_sharpe', '최근 60일 샤프'],
+    ['log_ret', '누적수익'],
+    ['hit', '적중률'],
+    ['low_dd', 'MDD 억제'],
+  ];
+  $('crit-weights').innerHTML = labels.map(([k, nm]) => `<span class="pill" style="background:var(--sunk);color:var(--ink)">${nm} <b>${((w[k] ?? 0) * 100).toFixed(1)}%</b></span>`).join('');
+
+  const curve = sim.curve || [];
+  const svg = $('crit-svg'), W = svg.clientWidth || 1080, H = 190, L = 44, R = 16, T = 16, B = 24;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  if (!curve.length) { svg.innerHTML = ''; return; }
+  const allV = curve.flatMap((c) => [c.eq, c.base, 0]);
+  const y0 = Math.min(...allV), y1 = Math.max(...allV), pad = (y1 - y0) * 0.1 || 5;
+  const X = (i) => L + i / Math.max(1, curve.length - 1) * (W - L - R);
+  const Y = (v) => T + (1 - (v - (y0 - pad)) / ((y1 - y0) + 2 * pad)) * (H - T - B);
+  const pEq = curve.map((c, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(c.eq).toFixed(1)}`).join('');
+  const pBase = curve.map((c, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(c.base).toFixed(1)}`).join('');
+  const ticks = [y0, (y0 + y1) / 2, y1].map((v) => `<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)"/><text x="${L - 6}" y="${(Y(v) + 4).toFixed(1)}" text-anchor="end">${v.toFixed(0)}%</text>`).join('');
+  svg.innerHTML = `${ticks}<line x1="${L}" x2="${W - R}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="var(--muted)" stroke-dasharray="3 3" opacity=".6"/>
+    <path d="${pBase}" fill="none" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="4 3"/>
+    <path d="${pEq}" fill="none" stroke="var(--up)" stroke-width="2.4"/>
+    <text x="${L + 6}" y="12" style="fill:var(--up);font-weight:700">━ 피팅 평가기준 (${sim.total_ret_pct >= 0 ? '+' : ''}${sim.total_ret_pct}%)</text>
+    <text x="${W - R}" y="12" text-anchor="end" style="fill:var(--muted)">--- 기본 샤프기준 (${sim.baseline_ret_pct >= 0 ? '+' : ''}${sim.baseline_ret_pct}%)</text>
+    <text x="${L}" y="${H - 6}">${curve[0].d}</text>
+    <text x="${W - R}" y="${H - 6}" text-anchor="end">${curve.at(-1).d}</text>`;
+}
 
 function drawDist(today) {
   const raw500 = [...(today.allocs_pct || today.values_bp || [])];
@@ -366,6 +415,7 @@ function render(D) {
 
   drawDist(t);
   drawPrice(D.series || [], t, hist);
+  drawCriterion(D.criterion);
 
   $('tbody').innerHTML = (D.elites || []).map((e) => {
     const alloc = e.today_alloc_pct ?? 0;
@@ -379,6 +429,7 @@ function render(D) {
       <td class="num">${e.w0_date} ~ ${e.w1_date}</td>
       <td title="${esc((e.features || []).join(', '))} | coef=${esc(JSON.stringify(e.cubic_coef))}">a=${e.a} · l2=${e.l2} · f=${(e.features || []).length}${augTxt}</td>
       <td class="num" title="생성 ${e.born_at ? kst(e.born_at) : '-'}">${surv}회 · ${bornAge}</td>
+      <td class="num">${e.crit_score != null ? Number(e.crit_score).toFixed(2) : '-'}</td>
       <td class="num"><b>${e.sharpe.toFixed(3)}</b></td>
       <td class="num ${e.total_ret_pct >= 0 ? 'up' : 'down'}">${e.total_ret_pct >= 0 ? '+' : ''}${e.total_ret_pct.toLocaleString()}%</td>
       <td class="num">${(e.hit * 100).toFixed(1)}%</td>
@@ -394,7 +445,7 @@ async function load() {
   render(DATA);
 }
 load();
-addEventListener('resize', () => { if (DATA) { drawDist(DATA.today); drawPrice(DATA.series, DATA.today, DATA.history); } });
+addEventListener('resize', () => { if (DATA) { drawDist(DATA.today); drawPrice(DATA.series, DATA.today, DATA.history); drawCriterion(DATA.criterion); } });
 </script>
 </body>
 </html>
