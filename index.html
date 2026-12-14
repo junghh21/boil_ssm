@@ -452,12 +452,17 @@ function render(D) {
   const eliteAvgHit = eliteHits.length ? (eliteHits.reduce((a, b) => a + b, 0) / eliteHits.length * 100).toFixed(1) + '%' : '-';
   const eliteTop1Hit = eliteHits.length ? (eliteHits[0] * 100).toFixed(1) + '%' : '-';
 
+  const wf = D.wf_6m;
+  const wfHtml = wf
+    ? `<div class="kpi"><span class="k">6개월 일별 워크포워드 (${wf.days}일)</span><span class="v num" style="font-size:14px">${wf.hits}/${wf.days} (<b>${(wf.hit_rate * 100).toFixed(1)}%</b>) · <span class="${wf.total_ret_pct >= 0 ? 'up' : 'down'}">${wf.total_ret_pct >= 0 ? '+' : ''}${wf.total_ret_pct}%</span></span></div>`
+    : `<div class="kpi"><span class="k">Top-${topK} 평균 · Top1 적중률</span><span class="v num" style="font-size:14px">${eliteAvgHit} · ${eliteTop1Hit}</span></div>`;
+
   $('hist-meta').textContent = `누적 ${hist.length}건 · 결산 ${settled.length}건`;
   $('hist-kpis').innerHTML = `
-    <div class="kpi"><span class="k">실시간 적중률</span><span class="v num">${settled.length ? `${hits.length}/${settled.length} (${hitPct})` : '결산 대기'}</span></div>
+    <div class="kpi"><span class="k">1개월 리플레이 적중률</span><span class="v num">${settled.length ? `${hits.length}/${settled.length} (${hitPct})` : '결산 대기'}</span></div>
     <div class="kpi"><span class="k">Long / Short 적중</span><span class="v num" style="font-size:14px">${longSettled.length ? `${longHits.length}/${longSettled.length}` : '-'} · ${shortSettled.length ? `${shortHits.length}/${shortSettled.length}` : '-'}</span></div>
-    <div class="kpi"><span class="k">실시간 누적 손익 (100 · 500 평균)</span><span class="v num" style="font-size:14px"><span class="${strat100 >= 1 ? 'up' : 'down'}">${s100Pct}</span> · <span class="${strat500 >= 1 ? 'up' : 'down'}">${s500Pct}</span></span></div>
-    <div class="kpi"><span class="k">Top-${topK} 평균 · Top1 적중률</span><span class="v num" style="font-size:14px">${eliteAvgHit} · ${eliteTop1Hit}</span></div>`;
+    <div class="kpi"><span class="k">1개월 누적 손익 (100 · 500 평균)</span><span class="v num" style="font-size:14px"><span class="${strat100 >= 1 ? 'up' : 'down'}">${s100Pct}</span> · <span class="${strat500 >= 1 ? 'up' : 'down'}">${s500Pct}</span></span></div>
+    ${wfHtml}`;
 
   $('hist-body').innerHTML = hist.length ? hist.map((h) => {
     const med = h.median_alloc_pct ?? 0;
@@ -523,7 +528,8 @@ function briefStats(d) {
   const hs = (d.history || []).filter((h) => h.actual_oc_pct != null);
   const hits = hs.filter((h) => ((h.mean100_alloc_pct ?? h.mean_alloc_pct ?? 0) >= 0) === (h.actual_oc_pct >= 0)).length;
   const hitStr = hs.length ? `${hits}/${hs.length}(${(hits / hs.length * 100).toFixed(0)}%)` : '-';
-  return `DP <b>${al >= 0 ? '+' : ''}${al}%</b> · 252일 샤프 <b>${dp.sharpe != null ? dp.sharpe.toFixed(2) : '-'}</b> · 1개월 적중 <b>${hitStr}</b>`;
+  const wfStr = d.wf_6m ? ` · 6M WF <b>${(d.wf_6m.hit_rate * 100).toFixed(1)}%</b>` : '';
+  return `DP <b>${al >= 0 ? '+' : ''}${al}%</b> · 252일 샤프 <b>${dp.sharpe != null ? dp.sharpe.toFixed(2) : '-'}</b> · 1M <b>${hitStr}</b>${wfStr}`;
 }
 function setMode(m) {
   if (m === 'nl' && !NL_DATA) return;
