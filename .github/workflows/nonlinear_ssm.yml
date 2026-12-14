@@ -1,0 +1,69 @@
+name: nonlinear_ssm
+
+on:
+  schedule:
+    - cron: '30 */6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: boil-nl-ssm
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  nonlinear_ssm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: pub
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install -q numpy korean-lunar-calendar
+
+      - name: Clone private src
+        env:
+          SRC_DEPLOY_KEY: ${{ secrets.SRC_DEPLOY_KEY }}
+          SRC_REPO: ${{ secrets.SRC_REPO }}
+        run: |
+          set +x
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SRC_DEPLOY_KEY" > ~/.ssh/src_key
+          chmod 600 ~/.ssh/src_key
+          GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git clone -q "git@github.com:${SRC_REPO}.git" src
+
+      - name: Run 10000 Non-Linear SSM trials (tanh ESN-SSM), fit 6-horizon DP criteria, and merge Top-500 elites
+        run: PYTHONPATH=src/scripts python src/scripts/nonlinear_ssm_run.py --src-dir src --out pub/data/nonlinear_latest.json --trials 10000 --top-k 500 --pool-max 50000
+
+      - name: Push nl_elites and nl_pool to private src
+        run: |
+          set +x
+          cd src
+          git config user.name "boil-ssm-bot"
+          git config user.email "boil-ssm-bot@users.noreply.github.com"
+          git add data/nl_elites.json data/nl_pool.json.gz
+          if ! git diff --cached --quiet; then
+            git commit -q -m "Update Non-Linear SSM Top-500 elites $(date -u +%FT%TZ)"
+            GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git push -q
+          fi
+
+      - name: Push nonlinear_latest.json to public Pages
+        run: |
+          cd pub
+          git pull --rebase -q || true
+          git config user.name "boil-ssm-bot"
+          git config user.email "boil-ssm-bot@users.noreply.github.com"
+          git add data/nonlinear_latest.json
+          if ! git diff --cached --quiet; then
+            git commit -q -m "nl data $(date -u +%FT%TZ)"
+            git push -q
+          fi
+
+      - if: always()
+        run: rm -f ~/.ssh/src_key

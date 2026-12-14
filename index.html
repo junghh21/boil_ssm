@@ -45,6 +45,12 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
 .pill.long{background:var(--up-soft);color:var(--up)}
 .pill.short{background:var(--down-soft);color:var(--down)}
 .num{font-variant-numeric:tabular-nums;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.mbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:10px 14px}
+.mbtns{display:flex;gap:6px}
+.mbtn{border:1px solid var(--line);background:var(--sunk);color:var(--ink);border-radius:8px;padding:5px 12px;font:600 13px inherit;cursor:pointer}
+.mbtn.on{background:var(--accent);color:#fff;border-color:transparent}
+.cmp{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--muted)}
+.cmp b{color:var(--ink)}
 </style>
 </head>
 <body>
@@ -52,6 +58,14 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
   <div class="top">
     <h1 id="page-title" style="display:flex;align-items:center;gap:8px"><svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0B6E99"/><path d="M6 21 L12 15 L17 18 L25 9" fill="none" stroke="#3ECD8E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="25" cy="9" r="2.5" fill="#F59E0B"/></svg><span>BOIL SSM Top-500 · 시가→종가 예측 분포</span></h1>
     <div class="meta" id="hdr-meta">불러오는 중…</div>
+  </div>
+
+  <div class="mbar">
+    <div class="mbtns">
+      <button type="button" class="mbtn on" id="btn-lin">Linear SSM</button>
+      <button type="button" class="mbtn" id="btn-nl">Non-Linear SSM (tanh)</button>
+    </div>
+    <div class="cmp" id="cmp-bar">비교 데이터 로딩 중…</div>
   </div>
 
   <div class="grid2">
@@ -412,7 +426,8 @@ function render(D) {
     <div class="kpi"><span class="k">P10~P90 (500 / 100)</span><span class="v num" style="font-size:12.5px">${t.p10_alloc_pct ?? t.p10_bp}~${t.p90_alloc_pct ?? t.p90_bp}% / ${p10_100}~${p90_100}%</span></div>`;
   $('ls-bar').style.width = (t.long_pct ?? 50) + '%';
   const topK = D.top_k || (D.elites || []).length || 500;
-  $('page-title').lastElementChild.textContent = `BOIL SSM Top-${topK} · 시가→종가 예측 분포`;
+  const prefix = D.model_type === 'nonlinear_ssm' ? 'BOIL Non-Linear SSM' : 'BOIL Linear SSM';
+  $('page-title').lastElementChild.textContent = `${prefix} Top-${topK} · 시가→종가 예측 분포`;
   $('dist-title').textContent = `오늘 예측 분포 (Top-${topK} · Top-100)`;
   $('tbl-title').textContent = `우수군 랭킹 Top-${topK} (전체 데이터 수익률·샤프 기준)`;
   $('px-meta').textContent = `BOIL ${D.data.last_boil_close} · KOLD ${D.data.last_kold_close}`;
@@ -500,11 +515,38 @@ function render(D) {
   }).join('');
 }
 
-let DATA = null;
+let DATA = null, LIN_DATA = null, NL_DATA = null, CUR_MODE = 'lin';
+function briefStats(d) {
+  if (!d) return '대기 중';
+  const c = d.criterion || {}, dp = c.dp_sim || {};
+  const al = c.dp_top100_alloc_pct ?? d.today?.mean100_alloc_pct ?? 0;
+  const hs = (d.history || []).filter((h) => h.actual_oc_pct != null);
+  const hits = hs.filter((h) => ((h.mean100_alloc_pct ?? h.mean_alloc_pct ?? 0) >= 0) === (h.actual_oc_pct >= 0)).length;
+  const hitStr = hs.length ? `${hits}/${hs.length}(${(hits / hs.length * 100).toFixed(0)}%)` : '-';
+  return `DP <b>${al >= 0 ? '+' : ''}${al}%</b> · 252일 샤프 <b>${dp.sharpe != null ? dp.sharpe.toFixed(2) : '-'}</b> · 1개월 적중 <b>${hitStr}</b>`;
+}
+function setMode(m) {
+  if (m === 'nl' && !NL_DATA) return;
+  CUR_MODE = m;
+  $('btn-lin').classList.toggle('on', m === 'lin');
+  $('btn-nl').classList.toggle('on', m === 'nl');
+  DATA = m === 'nl' ? NL_DATA : LIN_DATA;
+  if (DATA) render(DATA);
+}
+$('btn-lin').onclick = () => setMode('lin');
+$('btn-nl').onclick = () => setMode('nl');
+
 async function load() {
-  const r = await fetch('data/latest.json?ts=' + Date.now(), { cache: 'no-store' });
-  DATA = await r.json();
-  render(DATA);
+  const ts = Date.now();
+  const [rLin, rNl] = await Promise.allSettled([
+    fetch('data/latest.json?ts=' + ts, { cache: 'no-store' }).then((r) => r.ok ? r.json() : null),
+    fetch('data/nonlinear_latest.json?ts=' + ts, { cache: 'no-store' }).then((r) => r.ok ? r.json() : null),
+  ]);
+  LIN_DATA = rLin.status === 'fulfilled' ? rLin.value : null;
+  NL_DATA = rNl.status === 'fulfilled' ? rNl.value : null;
+  $('btn-nl').disabled = !NL_DATA;
+  $('cmp-bar').innerHTML = `<span>Linear: ${briefStats(LIN_DATA)}</span><span>|</span><span>Non-Linear: ${briefStats(NL_DATA)}</span>`;
+  setMode(location.hash === '#nl' && NL_DATA ? 'nl' : 'lin');
 }
 load();
 addEventListener('resize', () => { if (DATA) { drawDist(DATA.today); drawPrice(DATA.series, DATA.today, DATA.history); drawCriterion(DATA.criterion); } });
