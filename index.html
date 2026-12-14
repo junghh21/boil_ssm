@@ -83,7 +83,7 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
       <table>
         <thead>
           <tr>
-            <th>피팅 기간</th><th>OOS 샤프 (vs 기본)</th><th>누적수익률</th><th>적중률</th><th>MDD</th><th>오늘 Top-100 평균 투입률</th><th>핵심 가중치</th>
+            <th>피팅 기간</th><th>DP 비중</th><th>OOS 샤프 (vs 기본)</th><th>누적수익률</th><th>적중률</th><th>MDD</th><th>오늘 Top-100 평균 투입률</th><th>핵심 가중치</th>
           </tr>
         </thead>
         <tbody id="crit-body"></tbody>
@@ -147,22 +147,26 @@ const ageLabel = (iso) => {
 function drawCriterion(crit) {
   const hs = crit?.horizons;
   if (hs && hs.length) {
+    const dpAlloc = crit.dp_top100_alloc_pct ?? crit.avg_top100_alloc_pct ?? 0;
     const avgAlloc = crit.avg_top100_alloc_pct ?? 0;
-    const avgBp = crit.avg_top100_bp ?? 0;
+    const dpBp = crit.dp_top100_bp ?? crit.avg_top100_bp ?? 0;
+    const dpSim = crit.dp_sim;
     const avgSh = +(hs.reduce((a, h) => a + (h.sharpe || 0), 0) / hs.length).toFixed(3);
-    $('crit-meta').textContent = `풀 ${(crit.pool_used || 0).toLocaleString()}개 대상 · 각 기간 Top-100 평균 투입률`;
+    $('crit-meta').textContent = `풀 ${(crit.pool_used || 0).toLocaleString()}개 대상 · 벨만 DP 기간가중 Top-100`;
     $('crit-kpis').innerHTML = `
-      <div class="kpi"><span class="k">5개 기간 Top-100 평균 투입률</span><span class="v num ${avgAlloc >= 0 ? 'up' : 'down'}">${avgAlloc >= 0 ? '+' : ''}${avgAlloc}%</span></div>
-      <div class="kpi"><span class="k">5개 기간 Top-100 평균 예측</span><span class="v num ${avgBp >= 0 ? 'up' : 'down'}">${avgBp >= 0 ? '+' : ''}${avgBp}bp</span></div>
-      <div class="kpi"><span class="k">5개 기간 평균 OOS 샤프</span><span class="v num up">${avgSh.toFixed(3)}</span></div>
+      <div class="kpi"><span class="k">DP 가중 Top-100 (vs 단순평균)</span><span class="v num ${dpAlloc >= 0 ? 'up' : 'down'}" style="font-size:15px">${dpAlloc >= 0 ? '+' : ''}${dpAlloc}% <span style="font-size:11px;color:var(--muted)">(${avgAlloc >= 0 ? '+' : ''}${avgAlloc}%)</span></span></div>
+      <div class="kpi"><span class="k">DP 가중 예측 (bp)</span><span class="v num ${dpBp >= 0 ? 'up' : 'down'}">${dpBp >= 0 ? '+' : ''}${dpBp}bp</span></div>
+      <div class="kpi"><span class="k">DP 경로 샤프 · 수익</span><span class="v num up" style="font-size:15px">${dpSim ? `${dpSim.sharpe.toFixed(3)} · ${dpSim.total_ret_pct >= 0 ? '+' : ''}${dpSim.total_ret_pct}%` : avgSh.toFixed(3)}</span></div>
       <div class="kpi"><span class="k">피팅 대상 모델 풀</span><span class="v num">${(crit.pool_used || 0).toLocaleString()}개</span></div>`;
     const wLbl = { sharpe: '샤프', recent_sharpe: '최근60', log_ret: '수익', hit: '적중', low_dd: 'MDD' };
     $('crit-body').innerHTML = hs.map((h) => {
       const imp = h.sharpe - h.baseline_sharpe;
       const al = h.today_mean100_alloc_pct ?? 0;
+      const dw = h.dp_weight != null ? `${(h.dp_weight * 100).toFixed(1)}%` : '-';
       const topW = Object.entries(h.weights || {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${wLbl[k] || k} ${(v * 100).toFixed(0)}%`).join(' · ');
       return `<tr>
         <td><b>${esc(h.label)}</b> <span style="color:var(--muted);font-size:11px">(${h.days}일)</span></td>
+        <td class="num"><b>${dw}</b></td>
         <td class="num"><b class="up">${h.sharpe.toFixed(3)}</b> <span style="color:var(--muted);font-size:11px">(${h.baseline_sharpe.toFixed(2)}, ${imp >= 0 ? '+' : ''}${imp.toFixed(2)})</span></td>
         <td class="num ${h.total_ret_pct >= 0 ? 'up' : 'down'}">${h.total_ret_pct >= 0 ? '+' : ''}${h.total_ret_pct}%</td>
         <td class="num">${(h.hit * 100).toFixed(1)}%</td>
@@ -289,7 +293,7 @@ function drawPrice(series, today, history) {
   const todayBase = Number(today?.boil_open || today?.boil_prev_close || pts.at(-1).bc);
   const v100bp = (today?.values_bp || []).slice(0, 100);
   const todayVals = v100bp.map((bp) => todayBase * (1 + bp / 10000)).sort((a, b) => a - b);
-  const tBp100 = DATA?.criterion?.avg_top100_bp ?? (v100bp.length ? v100bp.reduce((a, b) => a + b, 0) / v100bp.length : (today?.median_bp ?? 0));
+  const tBp100 = DATA?.criterion?.dp_top100_bp ?? DATA?.criterion?.avg_top100_bp ?? (v100bp.length ? v100bp.reduce((a, b) => a + b, 0) / v100bp.length : (today?.median_bp ?? 0));
   const todayMed = todayBase * (1 + tBp100 / 10000);
 
   const allY = pts.flatMap((s) => [s.bo, s.bc]);
@@ -345,7 +349,7 @@ function drawPrice(series, today, history) {
   // Vertical KDE distribution at target close time (Top-100)
   let todaySvg = '';
   if (todayVals.length) {
-    const tAlloc = DATA?.criterion?.avg_top100_alloc_pct ?? today?.mean100_alloc_pct ?? today?.median_alloc_pct ?? 0;
+    const tAlloc = DATA?.criterion?.dp_top100_alloc_pct ?? DATA?.criterion?.avg_top100_alloc_pct ?? today?.mean100_alloc_pct ?? today?.median_alloc_pct ?? 0;
     const xc = X(nextT), dir = tAlloc >= 0;
     const tc = dir ? 'var(--up)' : 'var(--down)';
     const bw = Math.max((todayVals.at(-1) - todayVals[0]) * 0.12, (y1 - y0) * 0.02, 0.05);
