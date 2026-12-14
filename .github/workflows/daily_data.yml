@@ -38,7 +38,7 @@ jobs:
           cd src
           git config user.name "boil-ssm-bot"
           git config user.email "boil-ssm-bot@users.noreply.github.com"
-          git add data/boil_daily.csv data/kold_daily.csv
+          git add data/*.csv
           if ! git diff --cached --quiet; then
             git commit -q -m "Daily bars $(date -u +%FT%TZ)"
             GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git push -q
