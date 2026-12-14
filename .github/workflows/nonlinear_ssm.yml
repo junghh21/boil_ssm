@@ -57,12 +57,12 @@ jobs:
       - name: Push nonlinear_latest.json to public Pages
         run: |
           cd pub
-          git pull --rebase -q || true
           git config user.name "boil-ssm-bot"
           git config user.email "boil-ssm-bot@users.noreply.github.com"
           git add data/nonlinear_latest.json
           if ! git diff --cached --quiet; then
             git commit -q -m "nl data $(date -u +%FT%TZ)"
+            git pull --rebase -q
             git push -q
           fi
 
