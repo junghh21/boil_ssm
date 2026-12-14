@@ -309,7 +309,7 @@ function render(D) {
     const med = h.median_alloc_pct ?? 0;
     const mean = h.mean_alloc_pct ?? 0;
     const mc = med >= 0 ? 'up' : 'down';
-    const modeLabel = h.mode === 'live_open' ? '실시간 시가' : '예상';
+    const modeLabel = h.mode === 'live_open' ? '실시간 시가' : (h.mode === 'replay_1m' ? '1개월 리플레이' : '예상');
     let actCell = '<span style="color:var(--muted)">대기</span>';
     let hitCell = '<span style="color:var(--muted)">대기</span>';
     if (h.actual_oc_pct != null) {
@@ -321,7 +321,7 @@ function render(D) {
       hitCell = `<span class="pill ${ok ? 'long' : 'short'}">${ok ? '✓ 적중' : '✗ 오차'}</span> <span class="num ${pc}">${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}%</span>`;
     }
     return `<tr>
-      <td class="num">#${h.run}</td>
+      <td class="num">${h.run ? '#' + h.run : '리플레이'}</td>
       <td class="num">${kst(h.generated_at)}</td>
       <td>${esc(h.target_date)} · ${modeLabel}</td>
       <td class="num">${h.boil_open ?? '-'}</td>
