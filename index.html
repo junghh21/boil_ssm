@@ -102,7 +102,7 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
       <table>
         <thead>
           <tr>
-            <th>#</th><th>학습 구간</th><th>파라미터 / 특성</th>
+            <th>#</th><th>학습 구간</th><th>파라미터 / 특성</th><th>생존</th>
             <th>샤프 (3차 피팅)</th><th>누적수익률</th><th>적중률</th><th>오늘 투입률 (예측)</th>
           </tr>
         </thead>
@@ -116,6 +116,14 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
 const $ = (id) => document.getElementById(id);
 const kst = (iso) => new Date(iso).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const ageLabel = (iso) => {
+  if (!iso) return '-';
+  const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  if (m < 60) return `${m}분`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h}시간`;
+  return `${Math.floor(h / 24)}일`;
+};
 
 function drawDist(today) {
   const vals = [...(today.allocs_pct || today.values_bp || [])].sort((a, b) => a - b);
@@ -281,7 +289,8 @@ function render(D) {
   $('dist-title').textContent = `오늘 예측 분포 (Top-${topK} 우수군)`;
   $('tbl-title').textContent = `우수군 랭킹 Top-${topK} (전체 데이터 수익률·샤프 기준)`;
   $('px-meta').textContent = `BOIL ${D.data.last_boil_close} · KOLD ${D.data.last_kold_close}`;
-  $('tbl-meta').textContent = `상위 ${(D.elites || []).length}개 우수군`;
+  const maxSurv = Math.max(1, ...(D.elites || []).map((e) => e.survived_runs || 1));
+  $('tbl-meta').textContent = `상위 ${(D.elites || []).length}개 우수군 · 최장 생존 ${maxSurv}회차`;
 
   const hist = D.history || [];
   const settled = hist.filter((h) => h.actual_oc_pct != null);
@@ -343,10 +352,13 @@ function render(D) {
     const pc = alloc >= 0 ? 'long' : 'short';
     const ps = `${alloc >= 0 ? '+' : ''}${alloc}% (${e.today_ret_bp >= 0 ? '+' : ''}${e.today_ret_bp}bp)`;
     const augTxt = e.aug_copies ? ` · aug=${e.aug_copies}x/${e.aug_noise}` : '';
+    const surv = e.survived_runs || 1;
+    const bornAge = ageLabel(e.born_at);
     return `<tr>
       <td class="num">${e.rank}</td>
       <td class="num">${e.w0_date} ~ ${e.w1_date}</td>
       <td title="${esc((e.features || []).join(', '))} | coef=${esc(JSON.stringify(e.cubic_coef))}">a=${e.a} · l2=${e.l2} · f=${(e.features || []).length}${augTxt}</td>
+      <td class="num" title="생성 ${e.born_at ? kst(e.born_at) : '-'}">${surv}회 · ${bornAge}</td>
       <td class="num"><b>${e.sharpe.toFixed(3)}</b></td>
       <td class="num ${e.total_ret_pct >= 0 ? 'up' : 'down'}">${e.total_ret_pct >= 0 ? '+' : ''}${e.total_ret_pct.toLocaleString()}%</td>
       <td class="num">${(e.hit * 100).toFixed(1)}%</td>
