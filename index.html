@@ -75,12 +75,12 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
 
   <div class="panel">
     <div class="ph">
-      <h2>우수 평가 기준 (이전 1년 운영 최고 샤프 피팅)</h2>
+      <h2>우수 평가 기준 (이전 4년 운영 최고 샤프 피팅)</h2>
       <span class="meta" id="crit-meta"></span>
     </div>
     <div class="kpis" id="crit-kpis"></div>
     <div class="meta" id="crit-weights" style="display:flex;gap:10px;flex-wrap:wrap"></div>
-    <svg id="crit-svg" height="190" role="img" aria-label="이전 1년 평가 기준 운영 수익곡선"></svg>
+    <svg id="crit-svg" height="190" role="img" aria-label="이전 4년 평가 기준 운영 수익곡선"></svg>
   </div>
 
   <div class="panel">
@@ -136,15 +136,15 @@ const ageLabel = (iso) => {
 };
 
 function drawCriterion(crit) {
-  const sim = crit?.sim_1y, w = crit?.weights;
+  const sim = crit?.sim_4y || crit?.sim_1y, w = crit?.weights;
   if (!sim || !w) return;
   const imp = sim.sharpe - sim.baseline_sharpe;
-  $('crit-meta').textContent = `${sim.start_date} ~ ${sim.end_date} (${sim.days}거래일 · 상위 ${sim.k_ensemble}개 앙상블 운영)`;
+  $('crit-meta').textContent = `${sim.start_date} ~ ${sim.end_date} (${sim.days}거래일 · 풀 ${(crit.pool_used || 0).toLocaleString()}개 중 상위 ${sim.k_ensemble}개 앙상블 운영)`;
   $('crit-kpis').innerHTML = `
-    <div class="kpi"><span class="k">1년 운영 샤프 (vs 기본)</span><span class="v num up">${sim.sharpe.toFixed(3)} <span style="font-size:12px;color:var(--muted)">(${sim.baseline_sharpe.toFixed(3)}, ${imp >= 0 ? '+' : ''}${imp.toFixed(3)})</span></span></div>
-    <div class="kpi"><span class="k">1년 누적수익률 (vs 기본)</span><span class="v num ${sim.total_ret_pct >= 0 ? 'up' : 'down'}">${sim.total_ret_pct >= 0 ? '+' : ''}${sim.total_ret_pct}% <span style="font-size:12px;color:var(--muted)">(${sim.baseline_ret_pct >= 0 ? '+' : ''}${sim.baseline_ret_pct}%)</span></span></div>
-    <div class="kpi"><span class="k">1년 일별 적중률</span><span class="v num">${(sim.hit * 100).toFixed(1)}%</span></div>
-    <div class="kpi"><span class="k">1년 최대낙폭 (MDD)</span><span class="v num down">-${sim.max_dd_pct}%</span></div>`;
+    <div class="kpi"><span class="k">4년 운영 샤프 (vs 기본)</span><span class="v num up">${sim.sharpe.toFixed(3)} <span style="font-size:12px;color:var(--muted)">(${sim.baseline_sharpe.toFixed(3)}, ${imp >= 0 ? '+' : ''}${imp.toFixed(3)})</span></span></div>
+    <div class="kpi"><span class="k">4년 누적수익률 (vs 기본)</span><span class="v num ${sim.total_ret_pct >= 0 ? 'up' : 'down'}">${sim.total_ret_pct >= 0 ? '+' : ''}${sim.total_ret_pct}% <span style="font-size:12px;color:var(--muted)">(${sim.baseline_ret_pct >= 0 ? '+' : ''}${sim.baseline_ret_pct}%)</span></span></div>
+    <div class="kpi"><span class="k">4년 일별 적중률</span><span class="v num">${(sim.hit * 100).toFixed(1)}%</span></div>
+    <div class="kpi"><span class="k">4년 최대낙폭 (MDD)</span><span class="v num down">-${sim.max_dd_pct}%</span></div>`;
   const labels = [
     ['sharpe', '전체 샤프'],
     ['recent_sharpe', '최근 60일 샤프'],
