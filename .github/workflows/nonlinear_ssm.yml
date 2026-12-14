@@ -50,6 +50,7 @@ jobs:
           git add data/nl_elites.json data/nl_pool.json.gz
           if ! git diff --cached --quiet; then
             git commit -q -m "Update Non-Linear SSM Top-500 elites $(date -u +%FT%TZ)"
+            GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git pull --rebase -q || true
             GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git push -q
           fi
 

@@ -50,12 +50,14 @@ jobs:
           git add data/elites.json data/pool.json.gz
           if ! git diff --cached --quiet; then
             git commit -q -m "Update Top-100 elites $(date -u +%FT%TZ)"
+            GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git pull --rebase -q || true
             GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git push -q
           fi
 
       - name: Push latest.json to public Pages
         run: |
           cd pub
+          git pull --rebase -q || true
           git config user.name "boil-ssm-bot"
           git config user.email "boil-ssm-bot@users.noreply.github.com"
           git add data/latest.json
