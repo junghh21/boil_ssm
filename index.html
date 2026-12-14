@@ -286,13 +286,11 @@ function drawDist(today) {
 function dedupHistory(history) {
   const byDay = new Map();
   for (const h of (history || [])) {
+    if (h.mode === 'replay_1m') continue;
     const td = h.target_date;
     if (!td) continue;
     const prev = byDay.get(td);
-    if (!prev) { byDay.set(td, h); continue; }
-    const hLive = (h.run || 0) > 0, pLive = (prev.run || 0) > 0;
-    if (hLive !== pLive) { if (hLive) byDay.set(td, h); continue; }
-    if ((h.generated_at || '') >= (prev.generated_at || '')) byDay.set(td, h);
+    if (!prev || (h.generated_at || '') >= (prev.generated_at || '')) byDay.set(td, h);
   }
   return [...byDay.values()].sort((a, b) => (b.target_date || '').localeCompare(a.target_date || ''));
 }
@@ -475,11 +473,11 @@ function render(D) {
     ? `<div class="kpi"><span class="k">6개월 일별 워크포워드 (${wf.days}일)</span><span class="v num" style="font-size:14px">${wf.hits}/${wf.days} (<b>${(wf.hit_rate * 100).toFixed(1)}%</b>) · <span class="${wf.total_ret_pct >= 0 ? 'up' : 'down'}">${wf.total_ret_pct >= 0 ? '+' : ''}${wf.total_ret_pct}%</span></span></div>`
     : `<div class="kpi"><span class="k">Top-${topK} 평균 · Top1 적중률</span><span class="v num" style="font-size:14px">${eliteAvgHit} · ${eliteTop1Hit}</span></div>`;
 
-  $('hist-meta').textContent = `최근 ${hist.length}거래일 (1일 1건 정리 · 원본 ${rawHist.length}건) · 결산 ${settled.length}일`;
+  $('hist-meta').textContent = `실시간 ${hist.length}거래일 (리플레이 제외 · 원본 ${rawHist.length}건) · 결산 ${settled.length}일`;
   $('hist-kpis').innerHTML = `
-    <div class="kpi"><span class="k">1개월 리플레이 적중률</span><span class="v num">${settled.length ? `${hits.length}/${settled.length} (${hitPct})` : '결산 대기'}</span></div>
+    <div class="kpi"><span class="k">실시간 누적 적중률</span><span class="v num">${settled.length ? `${hits.length}/${settled.length} (${hitPct})` : '결산 대기'}</span></div>
     <div class="kpi"><span class="k">Long / Short 적중</span><span class="v num" style="font-size:14px">${longSettled.length ? `${longHits.length}/${longSettled.length}` : '-'} · ${shortSettled.length ? `${shortHits.length}/${shortSettled.length}` : '-'}</span></div>
-    <div class="kpi"><span class="k">1개월 누적 손익 (100 · 500 평균)</span><span class="v num" style="font-size:14px"><span class="${strat100 >= 1 ? 'up' : 'down'}">${s100Pct}</span> · <span class="${strat500 >= 1 ? 'up' : 'down'}">${s500Pct}</span></span></div>
+    <div class="kpi"><span class="k">실시간 누적 손익 (100 · 500 평균)</span><span class="v num" style="font-size:14px"><span class="${strat100 >= 1 ? 'up' : 'down'}">${s100Pct}</span> · <span class="${strat500 >= 1 ? 'up' : 'down'}">${s500Pct}</span></span></div>
     ${wfHtml}`;
 
   $('hist-body').innerHTML = hist.length ? hist.map((h) => {
