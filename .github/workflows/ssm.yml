@@ -38,8 +38,8 @@ jobs:
           chmod 600 ~/.ssh/src_key
           GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git clone -q "git@github.com:${SRC_REPO}.git" src
 
-      - name: Run 10000 Linear SSM trials (with augmentation), fit 1y criterion over full pool, and merge Top-500 elites
-        run: python src/scripts/ssm_run.py --src-dir src --out pub/data/latest.json --trials 10000 --top-k 500 --pool-max 25000
+      - name: Run 10000 Linear SSM trials (with augmentation), reuse 5-horizon criterion, and merge Top-500 elites
+        run: python src/scripts/ssm_run.py --src-dir src --out pub/data/latest.json --trials 10000 --top-k 500 --pool-max 50000 --reuse-criterion
 
       - name: Push elites and pool to private src
         run: |
