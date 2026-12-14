@@ -83,7 +83,7 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
         <thead>
           <tr>
             <th>#</th><th>학습 구간</th><th>파라미터 / 특성</th>
-            <th>기본 샤프</th><th>3차 샤프</th><th>3차 누적수익</th><th>적중률</th><th>오늘 투입률 (예측)</th>
+            <th>샤프 (3차 피팅)</th><th>누적수익률</th><th>적중률</th><th>오늘 투입률 (예측)</th>
           </tr>
         </thead>
         <tbody id="tbody"></tbody>
@@ -188,24 +188,21 @@ function render(D) {
     <div class="kpi"><span class="k">투입률 P10 ~ P90</span><span class="v num" style="font-size:14px">${t.p10_alloc_pct ?? t.p10_bp}% ~ ${t.p90_alloc_pct ?? t.p90_bp}%</span></div>`;
   $('ls-bar').style.width = (t.long_pct ?? 50) + '%';
   $('px-meta').textContent = `BOIL ${D.data.last_boil_close} · KOLD ${D.data.last_kold_close}`;
-  $('tbl-meta').textContent = `상위 ${D.elites.length}개 · 1위 3차 샤프 ${D.elites[0]?.cubic_sharpe ?? D.elites[0]?.sharpe ?? '-'}`;
+  $('tbl-meta').textContent = `상위 ${D.elites.length}개 우수군`;
 
   drawDist(t);
   drawPrice(D.series || []);
 
   $('tbody').innerHTML = (D.elites || []).map((e) => {
-    const alloc = e.today_alloc_pct ?? (e.today_ret_bp >= 0 ? 100 : -100);
+    const alloc = e.today_alloc_pct ?? 0;
     const pc = alloc >= 0 ? 'long' : 'short';
     const ps = `${alloc >= 0 ? '+' : ''}${alloc}% (${e.today_ret_bp >= 0 ? '+' : ''}${e.today_ret_bp}bp)`;
-    const cSh = e.cubic_sharpe ?? e.sharpe;
-    const cRet = e.cubic_ret_pct ?? e.total_ret_pct;
     return `<tr>
       <td class="num">${e.rank}</td>
       <td class="num">${e.w0_date} ~ ${e.w1_date}</td>
       <td title="${esc((e.features || []).join(', '))} | coef=${esc(JSON.stringify(e.cubic_coef))}">a=${e.a} · l2=${e.l2} · f=${(e.features || []).length}</td>
-      <td class="num">${e.sharpe.toFixed(3)}</td>
-      <td class="num"><b>${cSh.toFixed(3)}</b></td>
-      <td class="num ${cRet >= 0 ? 'up' : 'down'}">${cRet >= 0 ? '+' : ''}${cRet.toLocaleString()}%</td>
+      <td class="num"><b>${e.sharpe.toFixed(3)}</b></td>
+      <td class="num ${e.total_ret_pct >= 0 ? 'up' : 'down'}">${e.total_ret_pct >= 0 ? '+' : ''}${e.total_ret_pct.toLocaleString()}%</td>
       <td class="num">${(e.hit * 100).toFixed(1)}%</td>
       <td><span class="pill ${pc}">${ps}</span></td>
     </tr>`;
