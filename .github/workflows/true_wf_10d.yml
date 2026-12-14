@@ -1,0 +1,46 @@
+name: true_wf_10d
+
+on:
+  workflow_dispatch:
+
+jobs:
+  wf10d:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - model: linear
+            trials: 3000
+            pool_cap: 1000
+          - model: lgbm_pure
+            trials: 500
+            pool_cap: 400
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: pub
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install -q numpy lightgbm korean-lunar-calendar
+
+      - name: Clone private src
+        env:
+          SRC_DEPLOY_KEY: ${{ secrets.SRC_DEPLOY_KEY }}
+          SRC_REPO: ${{ secrets.SRC_REPO }}
+        run: |
+          set +x
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SRC_DEPLOY_KEY" > ~/.ssh/src_key
+          chmod 600 ~/.ssh/src_key
+          GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git clone -q "git@github.com:${SRC_REPO}.git" src
+
+      - name: Run 10-day true re-discovery WF and measure Top-100 turnover
+        run: PYTHONPATH=src/scripts python src/scripts/true_wf_10d.py --src-dir src --model "${{ matrix.model }}" --days 10 --trials "${{ matrix.trials }}" --pool-cap "${{ matrix.pool_cap }}"
+
+      - if: always()
+        run: rm -f ~/.ssh/src_key
