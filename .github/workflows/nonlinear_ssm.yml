@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '30 */6 * * *'
   workflow_dispatch:
+    inputs:
+      trials:
+        description: 'Number of trials to run'
+        required: false
+        default: '10000'
 
 concurrency:
   group: boil-nl-ssm
@@ -38,8 +43,8 @@ jobs:
           chmod 600 ~/.ssh/src_key
           GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git clone -q "git@github.com:${SRC_REPO}.git" src
 
-      - name: Run 10000 Non-Linear SSM trials (tanh ESN-SSM), fit 6-horizon DP criteria, and merge Top-500 elites
-        run: PYTHONPATH=src/scripts python src/scripts/nonlinear_ssm_run.py --src-dir src --out pub/data/nonlinear_latest.json --trials 10000 --top-k 500 --pool-max 50000
+      - name: Run Non-Linear SSM trials (tanh ESN-SSM), fit 6-horizon DP criteria, and merge Top-500 elites
+        run: PYTHONPATH=src/scripts python src/scripts/nonlinear_ssm_run.py --src-dir src --out pub/data/nonlinear_latest.json --trials "${{ inputs.trials || '10000' }}" --top-k 500 --pool-max 50000
 
       - name: Push nl_elites and nl_pool to private src
         run: |
