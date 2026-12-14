@@ -56,7 +56,7 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
   <div class="grid2">
     <div class="panel">
       <div class="ph">
-        <h2 id="dist-title">오늘 예측 분포 (Top-500 우수군)</h2>
+        <h2 id="dist-title">오늘 예측 분포 (Top-500 · Top-100)</h2>
         <span class="meta" id="today-meta"></span>
       </div>
       <div class="kpis" id="kpis"></div>
@@ -126,11 +126,15 @@ const ageLabel = (iso) => {
 };
 
 function drawDist(today) {
-  const vals = [...(today.allocs_pct || today.values_bp || [])].sort((a, b) => a - b);
+  const raw500 = [...(today.allocs_pct || today.values_bp || [])];
   const isAlloc = !!(today.allocs_pct && today.allocs_pct.length);
   const unit = isAlloc ? '%' : 'bp';
+  const raw100 = raw500.slice(0, Math.min(100, raw500.length));
+  const vals = [...raw500].sort((a, b) => a - b);
+  const vals100 = [...raw100].sort((a, b) => a - b);
   const medVal = isAlloc ? (today.median_alloc_pct ?? 0) : (today.median_bp ?? 0);
-  const svg = $('dist-svg'), W = svg.clientWidth || 540, H = 230, L = 36, R = 14, T = 16, B = 28;
+  const med100 = vals100.length ? vals100[Math.floor(vals100.length / 2)] : medVal;
+  const svg = $('dist-svg'), W = svg.clientWidth || 540, H = 230, L = 36, R = 14, T = 22, B = 28;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   if (!vals.length) { svg.innerHTML = ''; return; }
   const pad = isAlloc ? 8 : Math.max((vals.at(-1) - vals[0]) * 0.15, 25);
@@ -147,36 +151,44 @@ function drawDist(today) {
   const Y = (c) => H - B - (c / maxC) * (H - T - B - 18);
 
   const std = Math.max((isAlloc ? today.std_alloc_pct : today.std_bp) || 10, (x1 - x0) * 0.04);
-  const kdePts = [];
-  let maxK = 0;
-  for (let i = 0; i <= 60; i++) {
-    const v = x0 + (x1 - x0) * (i / 60);
-    let s = 0;
-    for (const u of vals) { const z = (v - u) / std; s += Math.exp(-0.5 * z * z); }
-    if (s > maxK) maxK = s;
-    kdePts.push([v, s]);
-  }
+  const kde = (arr) => {
+    const pts = [];
+    let mx = 0;
+    for (let i = 0; i <= 60; i++) {
+      const v = x0 + (x1 - x0) * (i / 60);
+      let s = 0;
+      for (const u of arr) { const z = (v - u) / std; s += Math.exp(-0.5 * z * z); }
+      if (s > mx) mx = s;
+      pts.push([v, s]);
+    }
+    return { pts, mx };
+  };
+  const k500 = kde(vals);
+  const k100 = kde(vals100);
 
   const bars = counts.map((c, i) => {
     const vx = x0 + (i + 0.5) * bwBin;
     const col = vx >= 0 ? 'var(--up)' : 'var(--down)';
     const x = X(x0 + i * bwBin) + 1, w = Math.max(2, X(x0 + (i + 1) * bwBin) - X(x0 + i * bwBin) - 2);
     const y = Y(c);
-    return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${(H - B - y).toFixed(1)}" rx="2" fill="${col}" fill-opacity=".28"/>`;
+    return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${(H - B - y).toFixed(1)}" rx="2" fill="${col}" fill-opacity=".22"/>`;
   }).join('');
 
-  const kdePath = kdePts.map(([v, k], i) => {
-    const y = H - B - (maxK ? k / maxK : 0) * (H - T - B - 18);
+  const toPath = (k) => k.pts.map(([v, d], i) => {
+    const y = H - B - (k.mx ? d / k.mx : 0) * (H - T - B - 18);
     return `${i ? 'L' : 'M'}${X(v).toFixed(1)},${y.toFixed(1)}`;
   }).join('');
 
-  const xZero = X(0), xMed = X(medVal);
+  const xZero = X(0), xMed = X(medVal), xMed100 = X(med100);
   const ticks = [x0, x0 / 2, 0, x1 / 2, x1].map((v) => `<line x1="${X(v).toFixed(1)}" x2="${X(v).toFixed(1)}" y1="${T}" y2="${H - B}" stroke="var(--line)" stroke-dasharray="2 3"/><text x="${X(v).toFixed(1)}" y="${H - 8}" text-anchor="middle">${Math.round(v)}${unit}</text>`).join('');
   svg.innerHTML = `${ticks}${bars}
-    <path d="${kdePath}" fill="none" stroke="var(--accent)" stroke-width="2.2"/>
-    <line x1="${xZero.toFixed(1)}" x2="${xZero.toFixed(1)}" y1="${T}" y2="${H - B}" stroke="var(--ink)" stroke-width="1.3" stroke-dasharray="4 3" opacity=".7"/>
-    <line x1="${xMed.toFixed(1)}" x2="${xMed.toFixed(1)}" y1="${T}" y2="${H - B}" stroke="var(--accent)" stroke-width="2"/>
-    <text x="${Math.min(Math.max(xMed, L + 52), W - R - 52).toFixed(1)}" y="${T + 10}" text-anchor="middle" style="fill:var(--accent);font-weight:700">중앙값 ${medVal >= 0 ? '+' : ''}${medVal}${unit}</text>`;
+    <path d="${toPath(k500)}" fill="none" stroke="var(--accent)" stroke-width="2" opacity=".9"/>
+    <path d="${toPath(k100)}" fill="none" stroke="#f59e0b" stroke-width="2.2"/>
+    <line x1="${xZero.toFixed(1)}" x2="${xZero.toFixed(1)}" y1="${T}" y2="${H - B}" stroke="var(--ink)" stroke-width="1.2" stroke-dasharray="4 3" opacity=".6"/>
+    <line x1="${xMed.toFixed(1)}" x2="${xMed.toFixed(1)}" y1="${T}" y2="${H - B}" stroke="var(--accent)" stroke-width="1.8" stroke-dasharray="3 2"/>
+    <line x1="${xMed100.toFixed(1)}" x2="${xMed100.toFixed(1)}" y1="${T}" y2="${H - B}" stroke="#f59e0b" stroke-width="2"/>
+    <text x="${L + 4}" y="12" style="fill:var(--accent);font-weight:700">━ Top-500 중앙 ${medVal >= 0 ? '+' : ''}${medVal}${unit}</text>
+    <text x="${W - R - 4}" y="12" text-anchor="end" style="fill:#f59e0b;font-weight:700">━ Top-100 중앙 ${med100 >= 0 ? '+' : ''}${med100.toFixed(1)}${unit}</text>`;
 }
 
 function drawPrice(series, today, history) {
@@ -279,15 +291,22 @@ function render(D) {
   const medA = t.median_alloc_pct ?? 0, meanA = t.mean_alloc_pct ?? 0;
   const medCls = medA >= 0 ? 'up' : 'down';
   const meanCls = meanA >= 0 ? 'up' : 'down';
+  const a100 = (t.allocs_pct || []).slice(0, 100);
+  const s100 = [...a100].sort((a, b) => a - b);
+  const l100 = a100.filter((v) => v >= 0).length;
+  const med100 = s100.length ? s100[Math.floor(s100.length / 2)] : 0;
+  const mean100 = a100.length ? +(a100.reduce((x, y) => x + y, 0) / a100.length).toFixed(1) : 0;
+  const p10_100 = s100.length ? s100[Math.floor(s100.length * 0.1)] : 0;
+  const p90_100 = s100.length ? s100[Math.min(s100.length - 1, Math.floor(s100.length * 0.9))] : 0;
   $('kpis').innerHTML = `
-    <div class="kpi"><span class="k">Long / Short</span><span class="v num"><span class="up">${t.long_count}</span> / <span class="down">${t.short_count}</span></span></div>
-    <div class="kpi"><span class="k">투입률 중앙값</span><span class="v num ${medCls}">${medA >= 0 ? '+' : ''}${medA}%</span></div>
-    <div class="kpi"><span class="k">투입률 평균</span><span class="v num ${meanCls}">${meanA >= 0 ? '+' : ''}${meanA}%</span></div>
-    <div class="kpi"><span class="k">투입률 P10 ~ P90</span><span class="v num" style="font-size:14px">${t.p10_alloc_pct ?? t.p10_bp}% ~ ${t.p90_alloc_pct ?? t.p90_bp}%</span></div>`;
+    <div class="kpi"><span class="k">Long / Short (500 · 100)</span><span class="v num" style="font-size:15px"><span class="up">${t.long_count}</span>/<span class="down">${t.short_count}</span> · <span class="up">${l100}</span>/<span class="down">${a100.length - l100}</span></span></div>
+    <div class="kpi"><span class="k">중앙값 (500 · 100)</span><span class="v num" style="font-size:15px"><span class="${medCls}">${medA >= 0 ? '+' : ''}${medA}%</span> · <span class="${med100 >= 0 ? 'up' : 'down'}">${med100 >= 0 ? '+' : ''}${med100}%</span></span></div>
+    <div class="kpi"><span class="k">평균 (500 · 100)</span><span class="v num" style="font-size:15px"><span class="${meanCls}">${meanA >= 0 ? '+' : ''}${meanA}%</span> · <span class="${mean100 >= 0 ? 'up' : 'down'}">${mean100 >= 0 ? '+' : ''}${mean100}%</span></span></div>
+    <div class="kpi"><span class="k">P10~P90 (500 / 100)</span><span class="v num" style="font-size:12.5px">${t.p10_alloc_pct ?? t.p10_bp}~${t.p90_alloc_pct ?? t.p90_bp}% / ${p10_100}~${p90_100}%</span></div>`;
   $('ls-bar').style.width = (t.long_pct ?? 50) + '%';
   const topK = D.top_k || (D.elites || []).length || 500;
   $('page-title').textContent = `BOIL Linear SSM Top-${topK} · 시가→종가 예측 분포`;
-  $('dist-title').textContent = `오늘 예측 분포 (Top-${topK} 우수군)`;
+  $('dist-title').textContent = `오늘 예측 분포 (Top-${topK} · Top-100)`;
   $('tbl-title').textContent = `우수군 랭킹 Top-${topK} (전체 데이터 수익률·샤프 기준)`;
   $('px-meta').textContent = `BOIL ${D.data.last_boil_close} · KOLD ${D.data.last_kold_close}`;
   const maxSurv = Math.max(1, ...(D.elites || []).map((e) => e.survived_runs || 1));
