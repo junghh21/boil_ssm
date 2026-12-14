@@ -83,7 +83,7 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
         <thead>
           <tr>
             <th>#</th><th>학습 구간</th><th>파라미터 / 특성</th>
-            <th>전체 샤프</th><th>구간외 샤프</th><th>누적 수익률</th><th>적중률</th><th>오늘 예측</th>
+            <th>기본 샤프</th><th>3차 샤프</th><th>3차 누적수익</th><th>적중률</th><th>오늘 투입률 (예측)</th>
           </tr>
         </thead>
         <tbody id="tbody"></tbody>
@@ -98,12 +98,15 @@ const kst = (iso) => new Date(iso).toLocaleString('ko-KR', { timeZone: 'Asia/Seo
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 function drawDist(today) {
-  const vals = [...(today.values_bp || [])].sort((a, b) => a - b);
+  const vals = [...(today.allocs_pct || today.values_bp || [])].sort((a, b) => a - b);
+  const isAlloc = !!(today.allocs_pct && today.allocs_pct.length);
+  const unit = isAlloc ? '%' : 'bp';
+  const medVal = isAlloc ? (today.median_alloc_pct ?? 0) : (today.median_bp ?? 0);
   const svg = $('dist-svg'), W = svg.clientWidth || 540, H = 230, L = 36, R = 14, T = 16, B = 28;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   if (!vals.length) { svg.innerHTML = ''; return; }
-  const pad = Math.max((vals.at(-1) - vals[0]) * 0.15, 25);
-  const x0 = Math.min(vals[0] - pad, -20), x1 = Math.max(vals.at(-1) + pad, 20);
+  const pad = isAlloc ? 8 : Math.max((vals.at(-1) - vals[0]) * 0.15, 25);
+  const x0 = isAlloc ? -105 : Math.min(vals[0] - pad, -20), x1 = isAlloc ? 105 : Math.max(vals.at(-1) + pad, 20);
   const X = (v) => L + (v - x0) / ((x1 - x0) || 1) * (W - L - R);
 
   const bins = 24, bwBin = (x1 - x0) / bins;
@@ -115,7 +118,7 @@ function drawDist(today) {
   const maxC = Math.max(1, ...counts);
   const Y = (c) => H - B - (c / maxC) * (H - T - B - 18);
 
-  const std = Math.max(today.std_bp || 10, (x1 - x0) * 0.04);
+  const std = Math.max((isAlloc ? today.std_alloc_pct : today.std_bp) || 10, (x1 - x0) * 0.04);
   const kdePts = [];
   let maxK = 0;
   for (let i = 0; i <= 60; i++) {
@@ -139,13 +142,13 @@ function drawDist(today) {
     return `${i ? 'L' : 'M'}${X(v).toFixed(1)},${y.toFixed(1)}`;
   }).join('');
 
-  const xZero = X(0), xMed = X(today.median_bp);
-  const ticks = [x0, x0 / 2, 0, x1 / 2, x1].map((v) => `<line x1="${X(v).toFixed(1)}" x2="${X(v).toFixed(1)}" y1="${T}" y2="${H - B}" stroke="var(--line)" stroke-dasharray="2 3"/><text x="${X(v).toFixed(1)}" y="${H - 8}" text-anchor="middle">${Math.round(v)}bp</text>`).join('');
+  const xZero = X(0), xMed = X(medVal);
+  const ticks = [x0, x0 / 2, 0, x1 / 2, x1].map((v) => `<line x1="${X(v).toFixed(1)}" x2="${X(v).toFixed(1)}" y1="${T}" y2="${H - B}" stroke="var(--line)" stroke-dasharray="2 3"/><text x="${X(v).toFixed(1)}" y="${H - 8}" text-anchor="middle">${Math.round(v)}${unit}</text>`).join('');
   svg.innerHTML = `${ticks}${bars}
     <path d="${kdePath}" fill="none" stroke="var(--accent)" stroke-width="2.2"/>
     <line x1="${xZero.toFixed(1)}" x2="${xZero.toFixed(1)}" y1="${T}" y2="${H - B}" stroke="var(--ink)" stroke-width="1.3" stroke-dasharray="4 3" opacity=".7"/>
     <line x1="${xMed.toFixed(1)}" x2="${xMed.toFixed(1)}" y1="${T}" y2="${H - B}" stroke="var(--accent)" stroke-width="2"/>
-    <text x="${Math.min(Math.max(xMed, L + 40), W - R - 40).toFixed(1)}" y="${T + 10}" text-anchor="middle" style="fill:var(--accent);font-weight:700">중앙값 ${today.median_bp >= 0 ? '+' : ''}${today.median_bp}bp</text>`;
+    <text x="${Math.min(Math.max(xMed, L + 52), W - R - 52).toFixed(1)}" y="${T + 10}" text-anchor="middle" style="fill:var(--accent);font-weight:700">중앙값 ${medVal >= 0 ? '+' : ''}${medVal}${unit}</text>`;
 }
 
 function drawPrice(series) {
@@ -175,32 +178,36 @@ function render(D) {
   const t = D.today || {};
   $('hdr-meta').textContent = `갱신 ${kst(D.generated_at)} KST · 누적 탐색 ${D.total_trials.toLocaleString()}회 (${D.runs}회차) · 일봉 ${D.data.days.toLocaleString()}일 (${D.data.first_date} ~ ${D.data.last_date})`;
   $('today-meta').textContent = `${t.mode === 'live_open' ? '실시간 시가 기준' : '직전 종가 기준 예상'} (${t.date}) · 시가 ${t.boil_open}`;
-  const medCls = t.median_bp >= 0 ? 'up' : 'down';
-  const meanCls = t.mean_bp >= 0 ? 'up' : 'down';
+  const medA = t.median_alloc_pct ?? 0, meanA = t.mean_alloc_pct ?? 0;
+  const medCls = medA >= 0 ? 'up' : 'down';
+  const meanCls = meanA >= 0 ? 'up' : 'down';
   $('kpis').innerHTML = `
     <div class="kpi"><span class="k">Long / Short</span><span class="v num"><span class="up">${t.long_count}</span> / <span class="down">${t.short_count}</span></span></div>
-    <div class="kpi"><span class="k">예측 중앙값</span><span class="v num ${medCls}">${t.median_bp >= 0 ? '+' : ''}${t.median_bp} bp</span></div>
-    <div class="kpi"><span class="k">예측 평균</span><span class="v num ${meanCls}">${t.mean_bp >= 0 ? '+' : ''}${t.mean_bp} bp</span></div>
-    <div class="kpi"><span class="k">분포 (P10 ~ P90)</span><span class="v num" style="font-size:14px">${t.p10_bp} ~ ${t.p90_bp} bp</span></div>`;
+    <div class="kpi"><span class="k">투입률 중앙값</span><span class="v num ${medCls}">${medA >= 0 ? '+' : ''}${medA}%</span></div>
+    <div class="kpi"><span class="k">투입률 평균</span><span class="v num ${meanCls}">${meanA >= 0 ? '+' : ''}${meanA}%</span></div>
+    <div class="kpi"><span class="k">투입률 P10 ~ P90</span><span class="v num" style="font-size:14px">${t.p10_alloc_pct ?? t.p10_bp}% ~ ${t.p90_alloc_pct ?? t.p90_bp}%</span></div>`;
   $('ls-bar').style.width = (t.long_pct ?? 50) + '%';
   $('px-meta').textContent = `BOIL ${D.data.last_boil_close} · KOLD ${D.data.last_kold_close}`;
-  $('tbl-meta').textContent = `상위 ${D.elites.length}개 · 1위 샤프 ${D.elites[0]?.sharpe ?? '-'}`;
+  $('tbl-meta').textContent = `상위 ${D.elites.length}개 · 1위 3차 샤프 ${D.elites[0]?.cubic_sharpe ?? D.elites[0]?.sharpe ?? '-'}`;
 
   drawDist(t);
   drawPrice(D.series || []);
 
   $('tbody').innerHTML = (D.elites || []).map((e) => {
-    const pc = e.today_ret_bp >= 0 ? 'long' : 'short';
-    const ps = `${e.today_ret_bp >= 0 ? '+' : ''}${e.today_ret_bp} bp`;
+    const alloc = e.today_alloc_pct ?? (e.today_ret_bp >= 0 ? 100 : -100);
+    const pc = alloc >= 0 ? 'long' : 'short';
+    const ps = `${alloc >= 0 ? '+' : ''}${alloc}% (${e.today_ret_bp >= 0 ? '+' : ''}${e.today_ret_bp}bp)`;
+    const cSh = e.cubic_sharpe ?? e.sharpe;
+    const cRet = e.cubic_ret_pct ?? e.total_ret_pct;
     return `<tr>
       <td class="num">${e.rank}</td>
       <td class="num">${e.w0_date} ~ ${e.w1_date}</td>
-      <td title="${esc((e.features || []).join(', '))}">a=${e.a} · l2=${e.l2} · f=${(e.features || []).length}</td>
+      <td title="${esc((e.features || []).join(', '))} | coef=${esc(JSON.stringify(e.cubic_coef))}">a=${e.a} · l2=${e.l2} · f=${(e.features || []).length}</td>
       <td class="num">${e.sharpe.toFixed(3)}</td>
-      <td class="num">${e.oow_sharpe.toFixed(3)}</td>
-      <td class="num ${e.total_ret_pct >= 0 ? 'up' : 'down'}">${e.total_ret_pct >= 0 ? '+' : ''}${e.total_ret_pct.toLocaleString()}%</td>
+      <td class="num"><b>${cSh.toFixed(3)}</b></td>
+      <td class="num ${cRet >= 0 ? 'up' : 'down'}">${cRet >= 0 ? '+' : ''}${cRet.toLocaleString()}%</td>
       <td class="num">${(e.hit * 100).toFixed(1)}%</td>
-      <td><span class="pill ${pc}">${e.today_dir.toUpperCase()} ${ps}</span></td>
+      <td><span class="pill ${pc}">${ps}</span></td>
     </tr>`;
   }).join('');
 }
