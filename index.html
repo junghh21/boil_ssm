@@ -66,7 +66,7 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
 
     <div class="panel">
       <div class="ph">
-        <h2>BOIL 최근 일봉 (90일)</h2>
+        <h2>BOIL 최근 일봉 (4일)</h2>
         <span class="meta" id="px-meta"></span>
       </div>
       <svg id="px-svg" height="295" role="img" aria-label="BOIL 최근 일봉 차트"></svg>
@@ -182,15 +182,16 @@ function drawDist(today) {
 function drawPrice(series, today, history) {
   const svg = $('px-svg'), W = svg.clientWidth || 440, H = 295, L = 10, R = 54, T = 16, B = 24;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  if (!series?.length) { svg.innerHTML = ''; return; }
+  const s4 = (series || []).slice(-4);
+  if (!s4.length) { svg.innerHTML = ''; return; }
   const dayMs = 86400000;
   const parseD = (d) => Date.parse(d + 'T21:00:00Z');
-  const pts = series.map((s) => ({ ...s, t: parseD(s.d) }));
+  const pts = s4.map((s) => ({ ...s, t: parseD(s.d) }));
   const tMin = pts[0].t;
   const lastBarT = pts.at(-1).t;
   const nextT = (today?.date && /^\d{4}-\d{2}-\d{2}$/.test(today.date)) ? parseD(today.date) : (lastBarT + dayMs);
   const tMax = Math.max(nextT, lastBarT + dayMs);
-  const tPad = (tMax - tMin) * 0.04;
+  const tPad = (tMax - tMin) * 0.08;
   const X = (t) => L + (t - tMin) / ((tMax + tPad - tMin) || 1) * (W - L - R);
 
   const histPts = (history || []).map((h) => {
@@ -263,12 +264,12 @@ function drawPrice(series, today, history) {
   }
 
   const lastY = Y(pts.at(-1).bc);
+  const xLabels = pts.map((p) => `<text x="${X(p.t).toFixed(1)}" y="${H - 6}" text-anchor="middle">${p.d.slice(5)}</text>`).join('');
   svg.innerHTML = `${ticks}<path d="${d}" fill="none" stroke="${col}" stroke-width="2"/>${histSvg}${todaySvg}
     <circle cx="${X(lastBarT).toFixed(1)}" cy="${lastY.toFixed(1)}" r="4" fill="${col}"/>
     <rect x="${W - R + 2}" y="${(lastY - 9).toFixed(1)}" width="${R - 4}" height="18" rx="4" fill="${col}"/>
     <text x="${W - R + 6}" y="${(lastY + 4).toFixed(1)}" style="fill:#fff;font-weight:700">${pts.at(-1).bc.toFixed(2)}</text>
-    <text x="${L + 4}" y="${H - 6}">${pts[0].d}</text>
-    <text x="${W - R}" y="${H - 6}" text-anchor="end">${pts.at(-1).d}</text>`;
+    ${xLabels}`;
 }
 
 function render(D) {
