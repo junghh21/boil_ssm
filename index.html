@@ -170,27 +170,96 @@ function drawDist(today) {
     <text x="${Math.min(Math.max(xMed, L + 52), W - R - 52).toFixed(1)}" y="${T + 10}" text-anchor="middle" style="fill:var(--accent);font-weight:700">중앙값 ${medVal >= 0 ? '+' : ''}${medVal}${unit}</text>`;
 }
 
-function drawPrice(series) {
-  const svg = $('px-svg'), W = svg.clientWidth || 440, H = 295, L = 10, R = 52, T = 14, B = 24;
+function drawPrice(series, today, history) {
+  const svg = $('px-svg'), W = svg.clientWidth || 440, H = 295, L = 10, R = 54, T = 16, B = 24;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   if (!series?.length) { svg.innerHTML = ''; return; }
-  const ys = series.map((s) => s.bc);
-  const y0 = Math.min(...ys), y1 = Math.max(...ys), pad = (y1 - y0) * 0.08 || 0.5;
-  const X = (i) => L + i / Math.max(1, series.length - 1) * (W - L - R);
+  const dayMs = 86400000;
+  const parseD = (d) => Date.parse(d + 'T21:00:00Z');
+  const pts = series.map((s) => ({ ...s, t: parseD(s.d) }));
+  const tMin = pts[0].t;
+  const lastBarT = pts.at(-1).t;
+  const nextT = (today?.date && /^\d{4}-\d{2}-\d{2}$/.test(today.date)) ? parseD(today.date) : (lastBarT + dayMs);
+  const tMax = Math.max(nextT, lastBarT + dayMs);
+  const tPad = (tMax - tMin) * 0.04;
+  const X = (t) => L + (t - tMin) / ((tMax + tPad - tMin) || 1) * (W - L - R);
+
+  const histPts = (history || []).map((h) => {
+    const base = Number(h.boil_open || h.boil_prev_close || 0);
+    if (!base) return null;
+    const t = /^\d{4}-\d{2}-\d{2}$/.test(h.target_date || '') ? parseD(h.target_date) : Date.parse(h.generated_at);
+    if (!(t >= tMin && t <= tMax + dayMs)) return null;
+    const med = base * (1 + (h.median_bp ?? 0) / 10000);
+    const lo = base * (1 + ((h.p10_bp ?? (h.median_bp ?? 0) - 150)) / 10000);
+    const hi = base * (1 + ((h.p90_bp ?? (h.median_bp ?? 0) + 150)) / 10000);
+    return { t, base, med, lo, hi, isLong: (h.median_alloc_pct ?? 0) >= 0, run: h.run };
+  }).filter(Boolean);
+
+  const todayBase = Number(today?.boil_open || today?.boil_prev_close || pts.at(-1).bc);
+  const todayVals = (today?.values_bp || []).map((bp) => todayBase * (1 + bp / 10000)).sort((a, b) => a - b);
+  const todayMed = todayBase * (1 + (today?.median_bp ?? 0) / 10000);
+
+  const allY = pts.map((s) => s.bc);
+  for (const h of histPts) allY.push(h.lo, h.hi, h.med);
+  if (todayVals.length) allY.push(todayVals[0], todayVals.at(-1), todayMed);
+  const y0 = Math.min(...allY), y1 = Math.max(...allY), pad = (y1 - y0) * 0.08 || 0.5;
   const Y = (y) => T + (1 - (y - (y0 - pad)) / ((y1 - y0) + 2 * pad)) * (H - T - B);
-  const d = series.map((s, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(s.bc).toFixed(1)}`).join('');
-  const col = ys.at(-1) >= ys[0] ? 'var(--up)' : 'var(--down)';
+
+  const d = pts.map((s, i) => `${i ? 'L' : 'M'}${X(s.t).toFixed(1)},${Y(s.bc).toFixed(1)}`).join('');
+  const col = pts.at(-1).bc >= pts[0].bc ? 'var(--up)' : 'var(--down)';
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((k) => {
     const v = y0 - pad + k * ((y1 - y0) + 2 * pad);
     return `<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)"/><text x="${W - R + 6}" y="${(Y(v) + 4).toFixed(1)}">${v.toFixed(2)}</text>`;
   }).join('');
-  const lastY = Y(ys.at(-1));
-  svg.innerHTML = `${ticks}<path d="${d}" fill="none" stroke="${col}" stroke-width="2"/>
-    <circle cx="${X(series.length - 1).toFixed(1)}" cy="${lastY.toFixed(1)}" r="4" fill="${col}"/>
+
+  // Historical prediction overlays along X time axis
+  const histSvg = histPts.map((h) => {
+    const x = X(h.t), hc = h.isLong ? 'var(--up)' : 'var(--down)';
+    return `<g opacity=".72">
+      <line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${Y(h.hi).toFixed(1)}" y2="${Y(h.lo).toFixed(1)}" stroke="${hc}" stroke-width="2.2" stroke-linecap="round"/>
+      <circle cx="${x.toFixed(1)}" cy="${Y(h.med).toFixed(1)}" r="3.2" fill="${hc}" stroke="var(--surface)" stroke-width="1"/>
+    </g>`;
+  }).join('');
+
+  // Vertical KDE distribution at target close time (like turtle-forecast)
+  let todaySvg = '';
+  if (todayVals.length) {
+    const xc = X(nextT), dir = (today?.median_alloc_pct ?? 0) >= 0;
+    const tc = dir ? 'var(--up)' : 'var(--down)';
+    const bw = Math.max((todayVals.at(-1) - todayVals[0]) * 0.12, (y1 - y0) * 0.02, 0.05);
+    const vLo = Math.max(y0 - pad, todayVals[0] - 2 * bw), vHi = Math.min(y1 + pad, todayVals.at(-1) + 2 * bw);
+    const kPts = [];
+    let maxD = 0;
+    for (let i = 0; i <= 32; i++) {
+      const pv = vLo + (vHi - vLo) * (i / 32);
+      let s = 0;
+      for (const dv of todayVals) { const z = (pv - dv) / bw; s += Math.exp(-0.5 * z * z); }
+      if (s > maxD) maxD = s;
+      kPts.push([pv, s]);
+    }
+    const bellW = 22;
+    const polyPts = [
+      ...kPts.map(([pv, dens]) => `${(xc + (maxD ? (dens / maxD) * bellW : 0)).toFixed(1)},${Y(pv).toFixed(1)}`),
+      `${xc.toFixed(1)},${Y(vHi).toFixed(1)}`,
+      `${xc.toFixed(1)},${Y(vLo).toFixed(1)}`,
+    ].join(' ');
+    const yMed = Y(todayMed);
+    todaySvg = `<g>
+      <line x1="${X(lastBarT).toFixed(1)}" x2="${xc.toFixed(1)}" y1="${Y(pts.at(-1).bc).toFixed(1)}" y2="${yMed.toFixed(1)}" stroke="${tc}" stroke-width="1.5" stroke-dasharray="3 3"/>
+      <polygon points="${polyPts}" fill="${tc}" fill-opacity=".22" stroke="${tc}" stroke-width="1.4"/>
+      <line x1="${(xc - 4).toFixed(1)}" x2="${(xc + 10).toFixed(1)}" y1="${yMed.toFixed(1)}" y2="${yMed.toFixed(1)}" stroke="${tc}" stroke-width="2.2"/>
+      <circle cx="${xc.toFixed(1)}" cy="${yMed.toFixed(1)}" r="3.8" fill="${tc}" stroke="#fff" stroke-width="1.2"/>
+      <text x="${xc.toFixed(1)}" y="${T + 10}" text-anchor="middle" style="fill:${tc};font-weight:700;font-size:10px">예측(${todayVals.length})</text>
+    </g>`;
+  }
+
+  const lastY = Y(pts.at(-1).bc);
+  svg.innerHTML = `${ticks}<path d="${d}" fill="none" stroke="${col}" stroke-width="2"/>${histSvg}${todaySvg}
+    <circle cx="${X(lastBarT).toFixed(1)}" cy="${lastY.toFixed(1)}" r="4" fill="${col}"/>
     <rect x="${W - R + 2}" y="${(lastY - 9).toFixed(1)}" width="${R - 4}" height="18" rx="4" fill="${col}"/>
-    <text x="${W - R + 6}" y="${(lastY + 4).toFixed(1)}" style="fill:#fff;font-weight:700">${ys.at(-1).toFixed(2)}</text>
-    <text x="${L + 4}" y="${H - 6}">${series[0].d}</text>
-    <text x="${W - R}" y="${H - 6}" text-anchor="end">${series.at(-1).d}</text>`;
+    <text x="${W - R + 6}" y="${(lastY + 4).toFixed(1)}" style="fill:#fff;font-weight:700">${pts.at(-1).bc.toFixed(2)}</text>
+    <text x="${L + 4}" y="${H - 6}">${pts[0].d}</text>
+    <text x="${W - R}" y="${H - 6}" text-anchor="end">${pts.at(-1).d}</text>`;
 }
 
 function render(D) {
@@ -242,7 +311,7 @@ function render(D) {
   }).join('') : '<tr><td colspan="10" style="text-align:center;color:var(--muted)">기록 대기 중</td></tr>';
 
   drawDist(t);
-  drawPrice(D.series || []);
+  drawPrice(D.series || [], t, hist);
 
   $('tbody').innerHTML = (D.elites || []).map((e) => {
     const alloc = e.today_alloc_pct ?? 0;
@@ -268,7 +337,7 @@ async function load() {
   render(DATA);
 }
 load();
-addEventListener('resize', () => { if (DATA) { drawDist(DATA.today); drawPrice(DATA.series); } });
+addEventListener('resize', () => { if (DATA) { drawDist(DATA.today); drawPrice(DATA.series, DATA.today, DATA.history); } });
 </script>
 </body>
 </html>
