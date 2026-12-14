@@ -65,6 +65,7 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
       <button type="button" class="mbtn on" id="btn-lin">Linear SSM</button>
       <button type="button" class="mbtn" id="btn-nl">Non-Linear SSM (tanh)</button>
       <button type="button" class="mbtn" id="btn-lgbm">LGBM SSM</button>
+      <button type="button" class="mbtn" id="btn-lgbm-pure">LGBM (순수)</button>
     </div>
     <div class="cmp" id="cmp-bar">비교 데이터 로딩 중…</div>
   </div>
@@ -427,7 +428,7 @@ function render(D) {
     <div class="kpi"><span class="k">P10~P90 (500 / 100)</span><span class="v num" style="font-size:12.5px">${t.p10_alloc_pct ?? t.p10_bp}~${t.p90_alloc_pct ?? t.p90_bp}% / ${p10_100}~${p90_100}%</span></div>`;
   $('ls-bar').style.width = (t.long_pct ?? 50) + '%';
   const topK = D.top_k || (D.elites || []).length || 500;
-  const prefix = D.model_type === 'nonlinear_ssm' ? 'BOIL Non-Linear SSM' : (D.model_type === 'lgbm_ssm' ? 'BOIL LGBM SSM' : 'BOIL Linear SSM');
+  const prefix = D.model_type === 'nonlinear_ssm' ? 'BOIL Non-Linear SSM' : (D.model_type === 'lgbm_ssm' ? 'BOIL LGBM SSM' : (D.model_type === 'lgbm_pure' ? 'BOIL LGBM (순수)' : 'BOIL Linear SSM'));
   $('page-title').lastElementChild.textContent = `${prefix} Top-${topK} · 시가→종가 예측 분포`;
   $('dist-title').textContent = `오늘 예측 분포 (Top-${topK} · Top-100)`;
   $('tbl-title').textContent = `우수군 랭킹 Top-${topK} (전체 데이터 수익률·샤프 기준)`;
@@ -521,7 +522,7 @@ function render(D) {
   }).join('');
 }
 
-let DATA = null, LIN_DATA = null, NL_DATA = null, LGB_DATA = null, CUR_MODE = 'lin';
+let DATA = null, LIN_DATA = null, NL_DATA = null, LGB_DATA = null, LGB_PURE_DATA = null, CUR_MODE = 'lin';
 function briefStats(d) {
   if (!d) return '대기 중';
   const c = d.criterion || {}, dp = c.dp_sim || {};
@@ -535,31 +536,37 @@ function briefStats(d) {
 function setMode(m) {
   if (m === 'nl' && !NL_DATA) return;
   if (m === 'lgbm' && !LGB_DATA) return;
+  if (m === 'lgbm_pure' && !LGB_PURE_DATA) return;
   CUR_MODE = m;
   $('btn-lin').classList.toggle('on', m === 'lin');
   $('btn-nl').classList.toggle('on', m === 'nl');
   $('btn-lgbm').classList.toggle('on', m === 'lgbm');
-  DATA = m === 'nl' ? NL_DATA : (m === 'lgbm' ? LGB_DATA : LIN_DATA);
+  $('btn-lgbm-pure').classList.toggle('on', m === 'lgbm_pure');
+  DATA = m === 'nl' ? NL_DATA : (m === 'lgbm' ? LGB_DATA : (m === 'lgbm_pure' ? LGB_PURE_DATA : LIN_DATA));
   if (DATA) render(DATA);
 }
 $('btn-lin').onclick = () => setMode('lin');
 $('btn-nl').onclick = () => setMode('nl');
 $('btn-lgbm').onclick = () => setMode('lgbm');
+$('btn-lgbm-pure').onclick = () => setMode('lgbm_pure');
 
 async function load() {
   const ts = Date.now();
-  const [rLin, rNl, rLgb] = await Promise.allSettled([
+  const [rLin, rNl, rLgb, rLgbPure] = await Promise.allSettled([
     fetch('data/latest.json?ts=' + ts, { cache: 'no-store' }).then((r) => r.ok ? r.json() : null),
     fetch('data/nonlinear_latest.json?ts=' + ts, { cache: 'no-store' }).then((r) => r.ok ? r.json() : null),
     fetch('data/lgbm_latest.json?ts=' + ts, { cache: 'no-store' }).then((r) => r.ok ? r.json() : null),
+    fetch('data/lgbm_pure_latest.json?ts=' + ts, { cache: 'no-store' }).then((r) => r.ok ? r.json() : null),
   ]);
   LIN_DATA = rLin.status === 'fulfilled' ? rLin.value : null;
   NL_DATA = rNl.status === 'fulfilled' ? rNl.value : null;
   LGB_DATA = rLgb.status === 'fulfilled' ? rLgb.value : null;
+  LGB_PURE_DATA = rLgbPure.status === 'fulfilled' ? rLgbPure.value : null;
   $('btn-nl').disabled = !NL_DATA;
   $('btn-lgbm').disabled = !LGB_DATA;
-  $('cmp-bar').innerHTML = `<span>Linear: ${briefStats(LIN_DATA)}</span><span>|</span><span>Non-Linear: ${briefStats(NL_DATA)}</span><span>|</span><span>LGBM: ${briefStats(LGB_DATA)}</span>`;
-  setMode(location.hash === '#nl' && NL_DATA ? 'nl' : (location.hash === '#lgbm' && LGB_DATA ? 'lgbm' : 'lin'));
+  $('btn-lgbm-pure').disabled = !LGB_PURE_DATA;
+  $('cmp-bar').innerHTML = `<span>Linear: ${briefStats(LIN_DATA)}</span><span>|</span><span>Non-Linear: ${briefStats(NL_DATA)}</span><span>|</span><span>LGBM-SSM: ${briefStats(LGB_DATA)}</span><span>|</span><span>LGBM: ${briefStats(LGB_PURE_DATA)}</span>`;
+  setMode(location.hash === '#nl' && NL_DATA ? 'nl' : (location.hash === '#lgbm' && LGB_DATA ? 'lgbm' : (location.hash === '#lgbm-pure' && LGB_PURE_DATA ? 'lgbm_pure' : 'lin')));
 }
 load();
 addEventListener('resize', () => { if (DATA) { drawDist(DATA.today); drawPrice(DATA.series, DATA.today, DATA.history); drawCriterion(DATA.criterion); } });
