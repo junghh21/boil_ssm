@@ -75,16 +75,17 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
 
   <div class="panel">
     <div class="ph">
-      <h2>예측 히스토리</h2>
+      <h2>예측 히스토리 · 적중률</h2>
       <span class="meta" id="hist-meta"></span>
     </div>
+    <div class="kpis" id="hist-kpis"></div>
     <div class="tbl-wrap" style="max-height:320px">
       <table>
         <thead>
           <tr>
             <th>회차</th><th>생성 시각 (KST)</th><th>대상일 · 모드</th><th>기준가</th>
             <th>Long / Short</th><th>투입률 중앙값</th><th>투입률 평균 (P10~P90)</th>
-            <th>예측(bp)</th><th>Top1 샤프</th><th>실제 시가→종가</th>
+            <th>예측(bp)</th><th>Top1 샤프</th><th>실제 시가→종가</th><th>적중 · 전략손익</th>
           </tr>
         </thead>
         <tbody id="hist-body"></tbody>
@@ -283,19 +284,42 @@ function render(D) {
   $('tbl-meta').textContent = `상위 ${(D.elites || []).length}개 우수군`;
 
   const hist = D.history || [];
-  $('hist-meta').textContent = `누적 ${hist.length}건`;
+  const settled = hist.filter((h) => h.actual_oc_pct != null);
+  const hits = settled.filter((h) => ((h.median_alloc_pct ?? 0) >= 0) === (h.actual_oc_pct >= 0));
+  const longSettled = settled.filter((h) => (h.median_alloc_pct ?? 0) >= 0);
+  const shortSettled = settled.filter((h) => (h.median_alloc_pct ?? 0) < 0);
+  const longHits = longSettled.filter((h) => h.actual_oc_pct >= 0);
+  const shortHits = shortSettled.filter((h) => h.actual_oc_pct < 0);
+  const hitPct = settled.length ? ((hits.length / settled.length) * 100).toFixed(1) + '%' : '-';
+  const stratRet = settled.reduce((acc, h) => acc * (1 + ((h.median_alloc_pct ?? 0) / 100) * (h.actual_oc_pct / 100)), 1);
+  const stratPct = settled.length ? (((stratRet - 1) * 100 >= 0 ? '+' : '') + ((stratRet - 1) * 100).toFixed(2) + '%') : '-';
+
+  const eliteHits = (D.elites || []).map((e) => e.hit).filter((v) => typeof v === 'number');
+  const eliteAvgHit = eliteHits.length ? (eliteHits.reduce((a, b) => a + b, 0) / eliteHits.length * 100).toFixed(1) + '%' : '-';
+  const eliteTop1Hit = eliteHits.length ? (eliteHits[0] * 100).toFixed(1) + '%' : '-';
+
+  $('hist-meta').textContent = `누적 ${hist.length}건 · 결산 ${settled.length}건`;
+  $('hist-kpis').innerHTML = `
+    <div class="kpi"><span class="k">실시간 적중률</span><span class="v num">${settled.length ? `${hits.length}/${settled.length} (${hitPct})` : '결산 대기'}</span></div>
+    <div class="kpi"><span class="k">Long / Short 적중</span><span class="v num" style="font-size:14px">${longSettled.length ? `${longHits.length}/${longSettled.length}` : '-'} · ${shortSettled.length ? `${shortHits.length}/${shortSettled.length}` : '-'}</span></div>
+    <div class="kpi"><span class="k">실시간 누적 손익</span><span class="v num ${settled.length ? (stratRet >= 1 ? 'up' : 'down') : ''}">${stratPct}</span></div>
+    <div class="kpi"><span class="k">Top-${topK} 평균 · Top1 적중률</span><span class="v num" style="font-size:14px">${eliteAvgHit} · ${eliteTop1Hit}</span></div>`;
+
   $('hist-body').innerHTML = hist.length ? hist.map((h) => {
     const med = h.median_alloc_pct ?? 0;
     const mean = h.mean_alloc_pct ?? 0;
     const mc = med >= 0 ? 'up' : 'down';
     const modeLabel = h.mode === 'live_open' ? '실시간 시가' : '예상';
-    const act = h.actual_oc_pct == null
-      ? '<span style="color:var(--muted)">대기</span>'
-      : (() => {
-          const ok = (med >= 0 && h.actual_oc_pct >= 0) || (med < 0 && h.actual_oc_pct < 0);
-          const ac = h.actual_oc_pct >= 0 ? 'up' : 'down';
-          return `<span class="${ac}">${h.actual_oc_pct >= 0 ? '+' : ''}${h.actual_oc_pct}%</span> ${ok ? '✓' : '✗'}`;
-        })();
+    let actCell = '<span style="color:var(--muted)">대기</span>';
+    let hitCell = '<span style="color:var(--muted)">대기</span>';
+    if (h.actual_oc_pct != null) {
+      const ok = (med >= 0 && h.actual_oc_pct >= 0) || (med < 0 && h.actual_oc_pct < 0);
+      const ac = h.actual_oc_pct >= 0 ? 'up' : 'down';
+      const pnl = (med / 100) * h.actual_oc_pct;
+      const pc = pnl >= 0 ? 'up' : 'down';
+      actCell = `<span class="${ac}">${h.actual_oc_pct >= 0 ? '+' : ''}${h.actual_oc_pct}%</span>`;
+      hitCell = `<span class="pill ${ok ? 'long' : 'short'}">${ok ? '✓ 적중' : '✗ 오차'}</span> <span class="num ${pc}">${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}%</span>`;
+    }
     return `<tr>
       <td class="num">#${h.run}</td>
       <td class="num">${kst(h.generated_at)}</td>
@@ -306,9 +330,10 @@ function render(D) {
       <td class="num">${mean >= 0 ? '+' : ''}${mean}% (${h.p10_alloc_pct}%~${h.p90_alloc_pct}%)</td>
       <td class="num">${h.median_bp >= 0 ? '+' : ''}${h.median_bp}bp</td>
       <td class="num">${Number(h.top1_sharpe ?? 0).toFixed(3)}</td>
-      <td class="num">${act}</td>
+      <td class="num">${actCell}</td>
+      <td class="num">${hitCell}</td>
     </tr>`;
-  }).join('') : '<tr><td colspan="10" style="text-align:center;color:var(--muted)">기록 대기 중</td></tr>';
+  }).join('') : '<tr><td colspan="11" style="text-align:center;color:var(--muted)">기록 대기 중</td></tr>';
 
   drawDist(t);
   drawPrice(D.series || [], t, hist);
