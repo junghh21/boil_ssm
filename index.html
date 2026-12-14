@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BOIL SSM — 시가→종가 예측 분포</title>
+<title>🔥 BOIL SSM — 시가→종가 예측 분포</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='8'%20fill='%230B6E99'/%3E%3Cpath%20d='M6%2021%20L12%2015%20L17%2018%20L25%209'%20fill='none'%20stroke='%233ECD8E'%20stroke-width='3'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3Ccircle%20cx='25'%20cy='9'%20r='2.5'%20fill='%23F59E0B'/%3E%3C/svg%3E">
 <style>
 :root{
   --bg:#EEF2F5; --surface:#FFFFFF; --sunk:#E6EBEF; --ink:#0D1922; --muted:#5D6D7A; --line:#D7DFE6;
@@ -49,7 +50,7 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
 <body>
 <div class="wrap">
   <div class="top">
-    <h1 id="page-title">BOIL Linear SSM Top-500 · 시가→종가 예측 분포</h1>
+    <h1 id="page-title" style="display:flex;align-items:center;gap:8px"><svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0B6E99"/><path d="M6 21 L12 15 L17 18 L25 9" fill="none" stroke="#3ECD8E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="25" cy="9" r="2.5" fill="#F59E0B"/></svg><span>BOIL SSM Top-500 · 시가→종가 예측 분포</span></h1>
     <div class="meta" id="hdr-meta">불러오는 중…</div>
   </div>
 
@@ -411,7 +412,7 @@ function render(D) {
     <div class="kpi"><span class="k">P10~P90 (500 / 100)</span><span class="v num" style="font-size:12.5px">${t.p10_alloc_pct ?? t.p10_bp}~${t.p90_alloc_pct ?? t.p90_bp}% / ${p10_100}~${p90_100}%</span></div>`;
   $('ls-bar').style.width = (t.long_pct ?? 50) + '%';
   const topK = D.top_k || (D.elites || []).length || 500;
-  $('page-title').textContent = `BOIL Linear SSM Top-${topK} · 시가→종가 예측 분포`;
+  $('page-title').lastElementChild.textContent = `BOIL SSM Top-${topK} · 시가→종가 예측 분포`;
   $('dist-title').textContent = `오늘 예측 분포 (Top-${topK} · Top-100)`;
   $('tbl-title').textContent = `우수군 랭킹 Top-${topK} (전체 데이터 수익률·샤프 기준)`;
   $('px-meta').textContent = `BOIL ${D.data.last_boil_close} · KOLD ${D.data.last_kold_close}`;
