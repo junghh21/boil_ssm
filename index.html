@@ -66,6 +66,7 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td
       <button type="button" class="mbtn" id="btn-nl">Non-Linear SSM (tanh)</button>
       <button type="button" class="mbtn" id="btn-lgbm">LGBM SSM</button>
       <button type="button" class="mbtn" id="btn-lgbm-pure">LGBM (순수)</button>
+      <button type="button" class="mbtn" id="btn-ens">4모델 앙상블 (DP)</button>
     </div>
     <div class="cmp" id="cmp-bar">비교 데이터 로딩 중…</div>
   </div>
@@ -428,7 +429,7 @@ function render(D) {
     <div class="kpi"><span class="k">P10~P90 (500 / 100)</span><span class="v num" style="font-size:12.5px">${t.p10_alloc_pct ?? t.p10_bp}~${t.p90_alloc_pct ?? t.p90_bp}% / ${p10_100}~${p90_100}%</span></div>`;
   $('ls-bar').style.width = (t.long_pct ?? 50) + '%';
   const topK = D.top_k || (D.elites || []).length || 500;
-  const prefix = D.model_type === 'nonlinear_ssm' ? 'BOIL Non-Linear SSM' : (D.model_type === 'lgbm_ssm' ? 'BOIL LGBM SSM' : (D.model_type === 'lgbm_pure' ? 'BOIL LGBM (순수)' : 'BOIL Linear SSM'));
+  const prefix = D.model_type === 'nonlinear_ssm' ? 'BOIL Non-Linear SSM' : (D.model_type === 'lgbm_ssm' ? 'BOIL LGBM SSM' : (D.model_type === 'lgbm_pure' ? 'BOIL LGBM (순수)' : (D.model_type === 'ensemble_dp4' ? 'BOIL 4모델 앙상블 (DP)' : 'BOIL Linear SSM')));
   $('page-title').lastElementChild.textContent = `${prefix} Top-${topK} · 시가→종가 예측 분포`;
   $('dist-title').textContent = `오늘 예측 분포 (Top-${topK} · Top-100)`;
   $('tbl-title').textContent = `우수군 랭킹 Top-${topK} (전체 데이터 수익률·샤프 기준)`;
@@ -522,7 +523,76 @@ function render(D) {
   }).join('');
 }
 
-let DATA = null, LIN_DATA = null, NL_DATA = null, LGB_DATA = null, LGB_PURE_DATA = null, CUR_MODE = 'lin';
+let DATA = null, LIN_DATA = null, NL_DATA = null, LGB_DATA = null, LGB_PURE_DATA = null, ENS_DATA = null, CUR_MODE = 'lin';
+function buildEnsemble(models) {
+  const valid = models.filter((m) => m && m.today && m.criterion && (m.criterion.horizons || []).length);
+  if (!valid.length) return null;
+  const base = valid[0];
+  const nH = base.criterion.horizons.length;
+  const wM = new Array(valid.length).fill(0);
+  for (let hi = 0; hi < nH; hi++) {
+    const dw = Number(base.criterion.horizons[hi]?.dp_weight ?? (1 / nH));
+    const shs = valid.map((m) => Math.max(0, Number(m.criterion.horizons[hi]?.sharpe ?? 0)));
+    const sSum = shs.reduce((a, b) => a + b, 0) || 1;
+    valid.forEach((_, i) => { wM[i] += dw * (shs[i] / sSum); });
+  }
+  const wSum = wM.reduce((a, b) => a + b, 0) || 1;
+  wM.forEach((_, i) => { wM[i] /= wSum; });
+
+  const dpAlloc = +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.dp_top100_alloc_pct ?? m.today.mean100_alloc_pct ?? 0), 0).toFixed(1);
+  const dpBp = +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.dp_top100_bp ?? m.today.mean_bp ?? 0), 0).toFixed(2);
+  const dpSh = +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.dp_sim?.sharpe ?? 0), 0).toFixed(4);
+  const allVals = valid.flatMap((m) => (m.today.values_bp || []).slice(0, 125));
+  const allAllocs = valid.flatMap((m) => (m.today.allocs_pct || []).slice(0, 125));
+  const sortedA = [...allAllocs].sort((a, b) => a - b);
+  const pct = (arr, p) => arr.length ? arr[Math.min(arr.length - 1, Math.floor((arr.length - 1) * p))] : 0;
+  const wfModels = valid.filter((m) => m.wf_6m && m.wf_6m.days);
+  const wf = wfModels.length ? {
+    days: wfModels[0].wf_6m.days,
+    start_date: wfModels[0].wf_6m.start_date,
+    end_date: wfModels[0].wf_6m.end_date,
+    hits: Math.round(wfModels.reduce((a, m, i) => a + wM[i] * m.wf_6m.hits, 0)),
+    hit_rate: +(wfModels.reduce((a, m, i) => a + wM[i] * m.wf_6m.hit_rate, 0)).toFixed(4),
+    total_ret_pct: +(wfModels.reduce((a, m, i) => a + wM[i] * m.wf_6m.total_ret_pct, 0)).toFixed(2),
+    sharpe: +(wfModels.reduce((a, m, i) => a + wM[i] * m.wf_6m.sharpe, 0)).toFixed(4),
+    max_dd_pct: +(wfModels.reduce((a, m, i) => a + wM[i] * m.wf_6m.max_dd_pct, 0)).toFixed(2),
+  } : null;
+
+  const hDocs = base.criterion.horizons.map((h, hi) => ({
+    ...h,
+    sharpe: +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.horizons[hi]?.sharpe ?? 0), 0).toFixed(4),
+    total_ret_pct: +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.horizons[hi]?.total_ret_pct ?? 0), 0).toFixed(2),
+    today_mean100_alloc_pct: +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.horizons[hi]?.today_mean100_alloc_pct ?? 0), 0).toFixed(1),
+    today_mean100_bp: +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.horizons[hi]?.today_mean100_bp ?? 0), 0).toFixed(2),
+  }));
+
+  return {
+    ...base,
+    model_type: 'ensemble_dp4',
+    runs: valid.reduce((a, m) => a + Number(m.runs || 0), 0),
+    total_trials: valid.reduce((a, m) => a + Number(m.total_trials || 0), 0),
+    today: {
+      ...base.today,
+      values_bp: allVals,
+      allocs_pct: allAllocs,
+      mean100_alloc_pct: dpAlloc,
+      mean_alloc_pct: dpAlloc,
+      mean_bp: dpBp,
+      median_alloc_pct: +pct(sortedA, 0.5).toFixed(1),
+      p10_alloc_pct: +pct(sortedA, 0.1).toFixed(1),
+      p90_alloc_pct: +pct(sortedA, 0.9).toFixed(1),
+    },
+    criterion: {
+      ...base.criterion,
+      pool_kept: valid.reduce((a, m) => a + Number(m.criterion?.pool_kept || 0), 0),
+      dp_top100_alloc_pct: dpAlloc,
+      dp_top100_bp: dpBp,
+      dp_sim: { ...base.criterion.dp_sim, sharpe: dpSh },
+      horizons: hDocs,
+    },
+    wf_6m: wf,
+  };
+}
 function briefStats(d) {
   if (!d) return '대기 중';
   const c = d.criterion || {}, dp = c.dp_sim || {};
@@ -537,18 +607,21 @@ function setMode(m) {
   if (m === 'nl' && !NL_DATA) return;
   if (m === 'lgbm' && !LGB_DATA) return;
   if (m === 'lgbm_pure' && !LGB_PURE_DATA) return;
+  if (m === 'ens' && !ENS_DATA) return;
   CUR_MODE = m;
   $('btn-lin').classList.toggle('on', m === 'lin');
   $('btn-nl').classList.toggle('on', m === 'nl');
   $('btn-lgbm').classList.toggle('on', m === 'lgbm');
   $('btn-lgbm-pure').classList.toggle('on', m === 'lgbm_pure');
-  DATA = m === 'nl' ? NL_DATA : (m === 'lgbm' ? LGB_DATA : (m === 'lgbm_pure' ? LGB_PURE_DATA : LIN_DATA));
+  $('btn-ens').classList.toggle('on', m === 'ens');
+  DATA = m === 'nl' ? NL_DATA : (m === 'lgbm' ? LGB_DATA : (m === 'lgbm_pure' ? LGB_PURE_DATA : (m === 'ens' ? ENS_DATA : LIN_DATA)));
   if (DATA) render(DATA);
 }
 $('btn-lin').onclick = () => setMode('lin');
 $('btn-nl').onclick = () => setMode('nl');
 $('btn-lgbm').onclick = () => setMode('lgbm');
 $('btn-lgbm-pure').onclick = () => setMode('lgbm_pure');
+$('btn-ens').onclick = () => setMode('ens');
 
 async function load() {
   const ts = Date.now();
@@ -562,11 +635,13 @@ async function load() {
   NL_DATA = rNl.status === 'fulfilled' ? rNl.value : null;
   LGB_DATA = rLgb.status === 'fulfilled' ? rLgb.value : null;
   LGB_PURE_DATA = rLgbPure.status === 'fulfilled' ? rLgbPure.value : null;
+  ENS_DATA = buildEnsemble([LIN_DATA, NL_DATA, LGB_DATA, LGB_PURE_DATA]);
   $('btn-nl').disabled = !NL_DATA;
   $('btn-lgbm').disabled = !LGB_DATA;
   $('btn-lgbm-pure').disabled = !LGB_PURE_DATA;
-  $('cmp-bar').innerHTML = `<span>Linear: ${briefStats(LIN_DATA)}</span><span>|</span><span>Non-Linear: ${briefStats(NL_DATA)}</span><span>|</span><span>LGBM-SSM: ${briefStats(LGB_DATA)}</span><span>|</span><span>LGBM: ${briefStats(LGB_PURE_DATA)}</span>`;
-  setMode(location.hash === '#nl' && NL_DATA ? 'nl' : (location.hash === '#lgbm' && LGB_DATA ? 'lgbm' : (location.hash === '#lgbm-pure' && LGB_PURE_DATA ? 'lgbm_pure' : 'lin')));
+  $('btn-ens').disabled = !ENS_DATA;
+  $('cmp-bar').innerHTML = `<span>Linear: ${briefStats(LIN_DATA)}</span><span>|</span><span>Non-Linear: ${briefStats(NL_DATA)}</span><span>|</span><span>LGBM-SSM: ${briefStats(LGB_DATA)}</span><span>|</span><span>LGBM: ${briefStats(LGB_PURE_DATA)}</span><span>|</span><span>4모델 DP: ${briefStats(ENS_DATA)}</span>`;
+  setMode(location.hash === '#nl' && NL_DATA ? 'nl' : (location.hash === '#lgbm' && LGB_DATA ? 'lgbm' : (location.hash === '#lgbm-pure' && LGB_PURE_DATA ? 'lgbm_pure' : (location.hash === '#ens' && ENS_DATA ? 'ens' : 'lin'))));
 }
 load();
 addEventListener('resize', () => { if (DATA) { drawDist(DATA.today); drawPrice(DATA.series, DATA.today, DATA.history); drawCriterion(DATA.criterion); } });
