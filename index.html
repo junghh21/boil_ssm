@@ -270,10 +270,10 @@ function drawPrice(series, today, history) {
   const todayVals = (today?.values_bp || []).map((bp) => todayBase * (1 + bp / 10000)).sort((a, b) => a - b);
   const todayMed = todayBase * (1 + (today?.median_bp ?? 0) / 10000);
 
-  const allY = pts.map((s) => s.bc);
+  const allY = pts.flatMap((s) => [s.bo, s.bc]);
   for (const h of histPts) allY.push(h.lo, h.hi, h.med);
   if (todayVals.length) allY.push(todayVals[0], todayVals.at(-1), todayMed);
-  const y0 = Math.min(...allY), y1 = Math.max(...allY), pad = (y1 - y0) * 0.08 || 0.5;
+  const y0 = Math.min(...allY), y1 = Math.max(...allY), pad = (y1 - y0) * 0.09 || 0.5;
   const Y = (y) => T + (1 - (y - (y0 - pad)) / ((y1 - y0) + 2 * pad)) * (H - T - B);
 
   const d = pts.map((s, i) => `${i ? 'L' : 'M'}${X(s.t).toFixed(1)},${Y(s.bc).toFixed(1)}`).join('');
@@ -283,12 +283,37 @@ function drawPrice(series, today, history) {
     return `<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)"/><text x="${W - R + 6}" y="${(Y(v) + 4).toFixed(1)}">${v.toFixed(2)}</text>`;
   }).join('');
 
-  // Historical prediction overlays along X time axis
+  // Actual Open -> Close bars for each of the 4 days
+  const actualBars = pts.map((s) => {
+    const x = X(s.t);
+    const yo = Y(s.bo), yc = Y(s.bc);
+    const bcCol = s.bc >= s.bo ? 'var(--up)' : 'var(--down)';
+    const top = Math.min(yo, yc), hBar = Math.max(3, Math.abs(yc - yo));
+    const retPct = ((s.bc / s.bo - 1) * 100).toFixed(1);
+    return `<g>
+      <rect x="${(x - 10).toFixed(1)}" y="${top.toFixed(1)}" width="12" height="${hBar.toFixed(1)}" rx="2" fill="${bcCol}" fill-opacity=".35" stroke="${bcCol}" stroke-width="1.6"/>
+      <line x1="${(x - 13).toFixed(1)}" x2="${(x - 4).toFixed(1)}" y1="${yo.toFixed(1)}" y2="${yo.toFixed(1)}" stroke="${bcCol}" stroke-width="1.6"/>
+      <circle cx="${(x - 4).toFixed(1)}" cy="${yc.toFixed(1)}" r="3.2" fill="${bcCol}"/>
+      <text x="${(x - 4).toFixed(1)}" y="${Math.max(T + 22, top - 4).toFixed(1)}" text-anchor="middle" style="fill:${bcCol};font-size:9.5px;font-weight:700">${s.bc >= s.bo ? '+' : ''}${retPct}%</text>
+    </g>`;
+  }).join('');
+
+  // Historical prediction overlays side-by-side with actual bars
+  const ptByDate = Object.fromEntries(pts.map((p) => [p.d, p]));
   const histSvg = histPts.map((h) => {
-    const x = X(h.t), hc = h.isLong ? 'var(--up)' : 'var(--down)';
-    return `<g opacity=".72">
-      <line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${Y(h.hi).toFixed(1)}" y2="${Y(h.lo).toFixed(1)}" stroke="${hc}" stroke-width="2.2" stroke-linecap="round"/>
-      <circle cx="${x.toFixed(1)}" cy="${Y(h.med).toFixed(1)}" r="3.2" fill="${hc}" stroke="var(--surface)" stroke-width="1"/>
+    const x = X(h.t) + 9, hc = h.isLong ? 'var(--up)' : 'var(--down)';
+    const ym = Y(h.med), yb = Y(h.base);
+    const barPt = Object.values(ptByDate).find((p) => Math.abs(p.t - h.t) < dayMs * 0.5);
+    let badge = '';
+    if (barPt) {
+      const ok = h.isLong === (barPt.bc >= barPt.bo);
+      badge = `<text x="${x.toFixed(1)}" y="${Math.min(H - B - 4, Math.max(T + 28, Y(h.lo) + 11)).toFixed(1)}" text-anchor="middle" style="fill:${ok ? 'var(--up)' : 'var(--down)'};font-size:10px;font-weight:700">${ok ? '✓' : '✗'}</text>`;
+    }
+    return `<g opacity=".92">
+      <line x1="${(x - 9).toFixed(1)}" x2="${x.toFixed(1)}" y1="${yb.toFixed(1)}" y2="${ym.toFixed(1)}" stroke="${hc}" stroke-width="1.2" stroke-dasharray="2 2" opacity=".7"/>
+      <line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${Y(h.hi).toFixed(1)}" y2="${Y(h.lo).toFixed(1)}" stroke="${hc}" stroke-width="2.4" stroke-linecap="round"/>
+      <polygon points="${x.toFixed(1)},${(ym - 4.5).toFixed(1)} ${(x + 4.5).toFixed(1)},${ym.toFixed(1)} ${x.toFixed(1)},${(ym + 4.5).toFixed(1)} ${(x - 4.5).toFixed(1)},${ym.toFixed(1)}" fill="${hc}" stroke="var(--surface)" stroke-width="1"/>
+      ${badge}
     </g>`;
   }).join('');
 
@@ -326,10 +351,11 @@ function drawPrice(series, today, history) {
 
   const lastY = Y(pts.at(-1).bc);
   const xLabels = pts.map((p) => `<text x="${X(p.t).toFixed(1)}" y="${H - 6}" text-anchor="middle">${p.d.slice(5)}</text>`).join('');
-  svg.innerHTML = `${ticks}<path d="${d}" fill="none" stroke="${col}" stroke-width="2"/>${histSvg}${todaySvg}
+  svg.innerHTML = `${ticks}<path d="${d}" fill="none" stroke="${col}" stroke-width="1.5" opacity=".45"/>${actualBars}${histSvg}${todaySvg}
     <circle cx="${X(lastBarT).toFixed(1)}" cy="${lastY.toFixed(1)}" r="4" fill="${col}"/>
     <rect x="${W - R + 2}" y="${(lastY - 9).toFixed(1)}" width="${R - 4}" height="18" rx="4" fill="${col}"/>
     <text x="${W - R + 6}" y="${(lastY + 4).toFixed(1)}" style="fill:#fff;font-weight:700">${pts.at(-1).bc.toFixed(2)}</text>
+    <text x="${L + 2}" y="12" style="fill:var(--muted);font-size:10px">█ 실제(시가→종가)  ◆ 예측(중앙값·P10~P90)</text>
     ${xLabels}`;
 }
 
