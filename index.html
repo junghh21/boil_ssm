@@ -419,9 +419,10 @@ function render(D) {
 
   const hist = D.history || [];
   const settled = hist.filter((h) => h.actual_oc_pct != null);
-  const hits = settled.filter((h) => ((h.median_alloc_pct ?? 0) >= 0) === (h.actual_oc_pct >= 0));
-  const longSettled = settled.filter((h) => (h.median_alloc_pct ?? 0) >= 0);
-  const shortSettled = settled.filter((h) => (h.median_alloc_pct ?? 0) < 0);
+  const predDir = (h) => (h.mean100_alloc_pct ?? h.mean_alloc_pct ?? h.median_alloc_pct ?? 0) >= 0;
+  const hits = settled.filter((h) => predDir(h) === (h.actual_oc_pct >= 0));
+  const longSettled = settled.filter((h) => predDir(h));
+  const shortSettled = settled.filter((h) => !predDir(h));
   const longHits = longSettled.filter((h) => h.actual_oc_pct >= 0);
   const shortHits = shortSettled.filter((h) => h.actual_oc_pct < 0);
   const hitPct = settled.length ? ((hits.length / settled.length) * 100).toFixed(1) + '%' : '-';
@@ -450,7 +451,7 @@ function render(D) {
     let actCell = '<span style="color:var(--muted)">대기</span>';
     let hitCell = '<span style="color:var(--muted)">대기</span>';
     if (h.actual_oc_pct != null) {
-      const ok = (med >= 0 && h.actual_oc_pct >= 0) || (med < 0 && h.actual_oc_pct < 0);
+      const ok = (m100 >= 0 && h.actual_oc_pct >= 0) || (m100 < 0 && h.actual_oc_pct < 0);
       const ac = h.actual_oc_pct >= 0 ? 'up' : 'down';
       const p100 = (m100 / 100) * h.actual_oc_pct;
       const p500 = (mean / 100) * h.actual_oc_pct;
