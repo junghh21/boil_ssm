@@ -8,7 +8,7 @@ on:
       trials:
         description: 'Number of trials to run'
         required: false
-        default: '10000'
+        default: '15000'
 
 concurrency:
   group: boil-nl-ssm
@@ -20,7 +20,7 @@ permissions:
 jobs:
   nonlinear_ssm:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,7 +44,7 @@ jobs:
           GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git clone -q "git@github.com:${SRC_REPO}.git" src
 
       - name: Run Non-Linear SSM trials (tanh ESN-SSM), fit 6-horizon DP criteria, and merge Top-500 elites
-        run: PYTHONPATH=src/scripts python src/scripts/nonlinear_ssm_run.py --src-dir src --out pub/data/nonlinear_latest.json --trials "${{ inputs.trials || '10000' }}" --top-k 500 --pool-max 50000
+        run: PYTHONPATH=src/scripts python src/scripts/nonlinear_ssm_run.py --src-dir src --out pub/data/nonlinear_latest.json --trials "${{ inputs.trials || '15000' }}" --max-rounds 12 --plateau-pct 2.0 --top-k 500 --pool-max 50000
 
       - name: Push nl_elites and nl_pool to private src
         run: |

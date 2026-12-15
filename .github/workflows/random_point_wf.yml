@@ -6,7 +6,7 @@ on:
 jobs:
   rnd_wf:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -34,7 +34,7 @@ jobs:
           GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git clone -q "git@github.com:${SRC_REPO}.git" src
 
       - name: Run 2 random-point plateau OOS benchmarks
-        run: PYTHONPATH=src/scripts python src/scripts/random_point_wf.py --src-dir src --ssm-trials 4000 --lgb-trials 600 --max-rounds 4 --seeds "${{ matrix.seeds }}"
+        run: PYTHONPATH=src/scripts python src/scripts/random_point_wf.py --src-dir src --ssm-trials 15000 --lgb-trials 2000 --max-rounds 6 --seeds "${{ matrix.seeds }}"
 
       - if: always()
         run: rm -f ~/.ssh/src_key

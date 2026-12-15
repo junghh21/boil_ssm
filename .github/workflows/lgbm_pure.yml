@@ -8,7 +8,7 @@ on:
       trials:
         description: 'Number of trials per plateau round'
         required: false
-        default: '1500'
+        default: '2500'
 
 concurrency:
   group: boil-lgbm-pure
@@ -20,7 +20,7 @@ permissions:
 jobs:
   lgbm_pure:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,7 +44,7 @@ jobs:
           GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git clone -q "git@github.com:${SRC_REPO}.git" src
 
       - name: Run pure LGBM trials (with plateau loop), fit 6-horizon DP criteria, and merge Top-500 elites
-        run: PYTHONPATH=src/scripts python src/scripts/lgbm_ssm_run.py --pure-lgbm --src-dir src --out pub/data/lgbm_pure_latest.json --trials "${{ inputs.trials || '1500' }}" --max-rounds 12 --plateau-pct 2.0 --top-k 500 --pool-max 50000
+        run: PYTHONPATH=src/scripts python src/scripts/lgbm_ssm_run.py --pure-lgbm --src-dir src --out pub/data/lgbm_pure_latest.json --trials "${{ inputs.trials || '2500' }}" --max-rounds 12 --plateau-pct 2.0 --top-k 500 --pool-max 50000
 
       - name: Push lgbm_pure_elites and lgbm_pure_pool to private src
         run: |
