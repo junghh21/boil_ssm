@@ -172,7 +172,8 @@ function drawCriterion(crit) {
     const avgSh = +(hs.reduce((a, h) => a + (h.sharpe || 0), 0) / hs.length).toFixed(3);
     const ho = crit.holdout_1m;
     const trainTag = D.data?.train_end_date ? ` · 학습 ~${D.data.train_end_date}` : '';
-    const hoTag = ho?.start_date ? ` · 미사용1M검증 ${ho.start_date}~${ho.end_date}: Sh ${ho.sharpe.toFixed(2)} (${ho.total_ret_pct >= 0 ? '+' : ''}${ho.total_ret_pct}%, 적중 ${(ho.hit * 100).toFixed(1)}%)` : '';
+    const vtTxt = ho?.vt_sharpe != null ? ` | VT(${ho.vol_scale}x): Sh ${ho.vt_sharpe.toFixed(2)} (${ho.vt_ret_pct >= 0 ? '+' : ''}${ho.vt_ret_pct}%)` : '';
+    const hoTag = ho?.start_date ? ` · 미사용1M(비용0.2%후) ${ho.start_date}~${ho.end_date}: Sh ${ho.sharpe.toFixed(2)} (${ho.total_ret_pct >= 0 ? '+' : ''}${ho.total_ret_pct}%, 적중 ${(ho.hit * 100).toFixed(1)}%)${vtTxt}` : '';
     $('crit-meta').textContent = `풀 ${(crit.pool_used || 0).toLocaleString()}개 대상${trainTag}${hoTag}`;
     const neverTxt = crit.never_selected_count != null ? `${crit.never_selected_count.toLocaleString()}개 폐기 (${crit.never_selected_pct}%)` : '-';
     $('crit-kpis').innerHTML = `
@@ -619,6 +620,7 @@ function buildEnsemble(models) {
   }
 
   const dpAlloc = +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.dp_top100_alloc_pct ?? m.today.mean100_alloc_pct ?? 0), 0).toFixed(1);
+  const dpAllocVt = +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.dp_top100_alloc_vt_pct ?? m.criterion.dp_top100_alloc_pct ?? m.today.mean100_alloc_pct ?? 0), 0).toFixed(1);
   const dpBp = +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.dp_top100_bp ?? m.today.mean_bp ?? 0), 0).toFixed(2);
   const dpSh = dpSimOut ? dpSimOut.sharpe : +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.dp_sim?.sharpe ?? 0), 0).toFixed(4);
   const hoModels = valid.filter((m) => m.criterion.holdout_1m?.daily_rets?.length);
@@ -630,8 +632,21 @@ function buildEnsemble(models) {
     const sd = Math.sqrt(hoRets.reduce((a, b) => a + (b - mu) * (b - mu), 0) / hoLen) + 1e-12;
     let cum = 0, pk = 0, minDd = 0;
     for (const r of hoRets) { cum += Math.log1p(r); if (cum > pk) pk = cum; if (cum - pk < minDd) minDd = cum - pk; }
+    let vtFields = {};
+    if (hoModels.every((m) => m.criterion.holdout_1m?.vt_daily_rets?.length >= hoLen)) {
+      const vtRets = Array.from({ length: hoLen }, (_, t) => valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.holdout_1m.vt_daily_rets[t] || 0), 0));
+      const vMu = vtRets.reduce((a, b) => a + b, 0) / hoLen;
+      const vSd = Math.sqrt(vtRets.reduce((a, b) => a + (b - vMu) * (b - vMu), 0) / hoLen) + 1e-12;
+      let vCum = 0; for (const r of vtRets) vCum += Math.log1p(r);
+      vtFields = {
+        vol_scale: +(valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.holdout_1m.vol_scale ?? 1), 0)).toFixed(2),
+        vt_sharpe: +(vMu / vSd * Math.sqrt(252)).toFixed(4),
+        vt_ret_pct: +((Math.exp(vCum) - 1) * 100).toFixed(2),
+      };
+    }
     holdout1mOut = {
       ...hoModels[0].criterion.holdout_1m,
+      ...vtFields,
       days: hoLen,
       sharpe: +(mu / sd * Math.sqrt(252)).toFixed(4),
       total_ret_pct: +((Math.exp(cum) - 1) * 100).toFixed(2),
@@ -683,6 +698,7 @@ function buildEnsemble(models) {
       ...base.criterion,
       pool_kept: valid.reduce((a, m) => a + Number(m.criterion?.pool_kept || 0), 0),
       dp_top100_alloc_pct: dpAlloc,
+      dp_top100_alloc_vt_pct: dpAllocVt,
       dp_top100_bp: dpBp,
       dp_sim: dpSimOut || { ...base.criterion.dp_sim, sharpe: dpSh },
       holdout_1m: holdout1mOut,
@@ -694,9 +710,11 @@ function buildEnsemble(models) {
 function briefStats(d) {
   if (!d) return '대기 중';
   const c = d.criterion || {}, dp = c.dp_sim || {}, ho = c.holdout_1m;
-  const al = c.dp_top100_alloc_pct ?? d.today?.mean100_alloc_pct ?? 0;
-  const hoStr = ho ? ` · 미사용1M <b>Sh ${ho.sharpe.toFixed(2)}</b> (${ho.total_ret_pct >= 0 ? '+' : ''}${ho.total_ret_pct}%, ${(ho.hit * 100).toFixed(0)}%)` : '';
-  return `DP <b>${al >= 0 ? '+' : ''}${al}%</b> · 23기간DP <b>${dp.sharpe != null ? dp.sharpe.toFixed(2) : '-'}</b>${hoStr}`;
+  const al = c.dp_top100_alloc_vt_pct ?? c.dp_top100_alloc_pct ?? d.today?.mean100_alloc_pct ?? 0;
+  const hoStr = ho ? (ho.vt_sharpe != null
+    ? ` · 미사용1M(비용후 VT) <b>Sh ${ho.vt_sharpe.toFixed(2)}</b> (${ho.vt_ret_pct >= 0 ? '+' : ''}${ho.vt_ret_pct}%)`
+    : ` · 미사용1M <b>Sh ${ho.sharpe.toFixed(2)}</b> (${ho.total_ret_pct >= 0 ? '+' : ''}${ho.total_ret_pct}%)`) : '';
+  return `DP(VT) <b>${al >= 0 ? '+' : ''}${al}%</b> · 23기간DP <b>${dp.sharpe != null ? dp.sharpe.toFixed(2) : '-'}</b>${hoStr}`;
 }
 function setMode(m) {
   if (m === 'nl' && !NL_DATA) return;
