@@ -170,9 +170,10 @@ function drawCriterion(crit) {
     const dpBp = crit.dp_top100_bp ?? crit.avg_top100_bp ?? 0;
     const dpSim = crit.dp_sim;
     const avgSh = +(hs.reduce((a, h) => a + (h.sharpe || 0), 0) / hs.length).toFixed(3);
+    const ho = crit.holdout_1m;
     const trainTag = D.data?.train_end_date ? ` · 학습 ~${D.data.train_end_date}` : '';
-    const dpTag = dpSim?.start_date ? ` · DP ${dpSim.start_date}~${dpSim.end_date} (${dpSim.days}일 샤프최적)` : '';
-    $('crit-meta').textContent = `풀 ${(crit.pool_used || 0).toLocaleString()}개 대상${trainTag}${dpTag}`;
+    const hoTag = ho?.start_date ? ` · 미사용1M검증 ${ho.start_date}~${ho.end_date}: Sh ${ho.sharpe.toFixed(2)} (${ho.total_ret_pct >= 0 ? '+' : ''}${ho.total_ret_pct}%, 적중 ${(ho.hit * 100).toFixed(1)}%)` : '';
+    $('crit-meta').textContent = `풀 ${(crit.pool_used || 0).toLocaleString()}개 대상${trainTag}${hoTag}`;
     const neverTxt = crit.never_selected_count != null ? `${crit.never_selected_count.toLocaleString()}개 폐기 (${crit.never_selected_pct}%)` : '-';
     $('crit-kpis').innerHTML = `
       <div class="kpi"><span class="k">DP 가중 Top-100 (vs 단순평균)</span><span class="v num ${dpAlloc >= 0 ? 'up' : 'down'}" style="font-size:15px">${dpAlloc >= 0 ? '+' : ''}${dpAlloc}% <span style="font-size:11px;color:var(--muted)">(${avgAlloc >= 0 ? '+' : ''}${avgAlloc}%)</span></span></div>
@@ -620,6 +621,24 @@ function buildEnsemble(models) {
   const dpAlloc = +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.dp_top100_alloc_pct ?? m.today.mean100_alloc_pct ?? 0), 0).toFixed(1);
   const dpBp = +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.dp_top100_bp ?? m.today.mean_bp ?? 0), 0).toFixed(2);
   const dpSh = dpSimOut ? dpSimOut.sharpe : +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.dp_sim?.sharpe ?? 0), 0).toFixed(4);
+  const hoModels = valid.filter((m) => m.criterion.holdout_1m?.daily_rets?.length);
+  let holdout1mOut = null;
+  if (hoModels.length === valid.length) {
+    const hoLen = Math.min(...hoModels.map((m) => m.criterion.holdout_1m.daily_rets.length));
+    const hoRets = Array.from({ length: hoLen }, (_, t) => valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.holdout_1m.daily_rets[t] || 0), 0));
+    const mu = hoRets.reduce((a, b) => a + b, 0) / hoLen;
+    const sd = Math.sqrt(hoRets.reduce((a, b) => a + (b - mu) * (b - mu), 0) / hoLen) + 1e-12;
+    let cum = 0, pk = 0, minDd = 0;
+    for (const r of hoRets) { cum += Math.log1p(r); if (cum > pk) pk = cum; if (cum - pk < minDd) minDd = cum - pk; }
+    holdout1mOut = {
+      ...hoModels[0].criterion.holdout_1m,
+      days: hoLen,
+      sharpe: +(mu / sd * Math.sqrt(252)).toFixed(4),
+      total_ret_pct: +((Math.exp(cum) - 1) * 100).toFixed(2),
+      hit: +(hoRets.filter((r) => r > 0).length / hoLen).toFixed(4),
+      max_dd_pct: +((1 - Math.exp(minDd)) * 100).toFixed(2),
+    };
+  }
   const allVals = valid.flatMap((m) => (m.today.values_bp || []).slice(0, 125));
   const allAllocs = valid.flatMap((m) => (m.today.allocs_pct || []).slice(0, 125));
   const sortedA = [...allAllocs].sort((a, b) => a - b);
@@ -666,6 +685,7 @@ function buildEnsemble(models) {
       dp_top100_alloc_pct: dpAlloc,
       dp_top100_bp: dpBp,
       dp_sim: dpSimOut || { ...base.criterion.dp_sim, sharpe: dpSh },
+      holdout_1m: holdout1mOut,
       horizons: hDocs,
     },
     wf_6m: wf,
@@ -673,13 +693,10 @@ function buildEnsemble(models) {
 }
 function briefStats(d) {
   if (!d) return '대기 중';
-  const c = d.criterion || {}, dp = c.dp_sim || {};
+  const c = d.criterion || {}, dp = c.dp_sim || {}, ho = c.holdout_1m;
   const al = c.dp_top100_alloc_pct ?? d.today?.mean100_alloc_pct ?? 0;
-  const hs = dedupHistory(d.history || []).filter((h) => h.actual_oc_pct != null);
-  const hits = hs.filter((h) => ((h.mean100_alloc_pct ?? h.mean_alloc_pct ?? 0) >= 0) === (h.actual_oc_pct >= 0)).length;
-  const hitStr = hs.length ? `${hits}/${hs.length}(${(hits / hs.length * 100).toFixed(0)}%)` : '-';
-  const wfStr = d.wf_6m ? ` · 6M WF <b>${(d.wf_6m.hit_rate * 100).toFixed(1)}%</b>` : '';
-  return `DP <b>${al >= 0 ? '+' : ''}${al}%</b> · ${dp.days || 21}일 DP 샤프 <b>${dp.sharpe != null ? dp.sharpe.toFixed(2) : '-'}</b> · 1M <b>${hitStr}</b>${wfStr}`;
+  const hoStr = ho ? ` · 미사용1M <b>Sh ${ho.sharpe.toFixed(2)}</b> (${ho.total_ret_pct >= 0 ? '+' : ''}${ho.total_ret_pct}%, ${(ho.hit * 100).toFixed(0)}%)` : '';
+  return `DP <b>${al >= 0 ? '+' : ''}${al}%</b> · 23기간DP <b>${dp.sharpe != null ? dp.sharpe.toFixed(2) : '-'}</b>${hoStr}`;
 }
 function setMode(m) {
   if (m === 'nl' && !NL_DATA) return;
