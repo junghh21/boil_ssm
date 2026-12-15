@@ -1,0 +1,40 @@
+name: swing_wf
+
+on:
+  workflow_dispatch:
+
+jobs:
+  swing_wf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        seeds: ["1001","1002","1003","1004","1005","1006","1007","1008","1009","1010","1011","1012","1013","1014","1015","1016","1017","1018","1019","1020"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: pub
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install -q numpy lightgbm korean-lunar-calendar
+
+      - name: Clone private src
+        env:
+          SRC_DEPLOY_KEY: ${{ secrets.SRC_DEPLOY_KEY }}
+          SRC_REPO: ${{ secrets.SRC_REPO }}
+        run: |
+          set +x
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SRC_DEPLOY_KEY" > ~/.ssh/src_key
+          chmod 600 ~/.ssh/src_key
+          GIT_SSH_COMMAND="ssh -i $HOME/.ssh/src_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" git clone -q "git@github.com:${SRC_REPO}.git" src
+
+      - name: Run 5d & 10d swing zero-leakage OOS benchmark
+        run: PYTHONPATH=src/scripts python src/scripts/swing_wf.py --src-dir src --ssm-trials 4000 --lgb-trials 600 --hold-days "5,10" --seeds "${{ matrix.seeds }}"
+
+      - if: always()
+        run: rm -f ~/.ssh/src_key
