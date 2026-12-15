@@ -170,7 +170,9 @@ function drawCriterion(crit) {
     const dpBp = crit.dp_top100_bp ?? crit.avg_top100_bp ?? 0;
     const dpSim = crit.dp_sim;
     const avgSh = +(hs.reduce((a, h) => a + (h.sharpe || 0), 0) / hs.length).toFixed(3);
-    $('crit-meta').textContent = `풀 ${(crit.pool_used || 0).toLocaleString()}개 대상 · 벨만 DP 기간가중 Top-100`;
+    const trainTag = D.data?.train_end_date ? ` · 학습 ~${D.data.train_end_date}` : '';
+    const dpTag = dpSim?.start_date ? ` · DP ${dpSim.start_date}~${dpSim.end_date} (${dpSim.days}일 샤프최적)` : '';
+    $('crit-meta').textContent = `풀 ${(crit.pool_used || 0).toLocaleString()}개 대상${trainTag}${dpTag}`;
     const neverTxt = crit.never_selected_count != null ? `${crit.never_selected_count.toLocaleString()}개 폐기 (${crit.never_selected_pct}%)` : '-';
     $('crit-kpis').innerHTML = `
       <div class="kpi"><span class="k">DP 가중 Top-100 (vs 단순평균)</span><span class="v num ${dpAlloc >= 0 ? 'up' : 'down'}" style="font-size:15px">${dpAlloc >= 0 ? '+' : ''}${dpAlloc}% <span style="font-size:11px;color:var(--muted)">(${avgAlloc >= 0 ? '+' : ''}${avgAlloc}%)</span></span></div>
@@ -542,19 +544,82 @@ function buildEnsemble(models) {
   if (!valid.length) return null;
   const base = valid[0];
   const nH = base.criterion.horizons.length;
-  const wM = new Array(valid.length).fill(0);
-  for (let hi = 0; hi < nH; hi++) {
-    const dw = Number(base.criterion.horizons[hi]?.dp_weight ?? (1 / nH));
-    const shs = valid.map((m) => Math.max(0, Number(m.criterion.horizons[hi]?.sharpe ?? 0)));
-    const sSum = shs.reduce((a, b) => a + b, 0) || 1;
-    valid.forEach((_, i) => { wM[i] += dw * (shs[i] / sSum); });
+  let wM = new Array(valid.length).fill(0);
+  let dpSimOut = null;
+
+  const seriesList = valid.map((m) => m.criterion.dp_sim?.daily_rets || []);
+  const dpLen = Math.min(...seriesList.map((s) => s.length));
+  if (dpLen >= 5) {
+    const kM = valid.length;
+    const sdArr = seriesList.map((s) => {
+      const sl = s.slice(-dpLen);
+      const mu = sl.reduce((a, b) => a + b, 0) / dpLen;
+      const v = sl.reduce((a, b) => a + (b - mu) * (b - mu), 0) / dpLen;
+      return Math.sqrt(v) + 1e-6;
+    });
+    const swCost = 0.05;
+    let V = new Array(kM).fill(0);
+    const back = Array.from({ length: dpLen }, () => new Array(kM).fill(0));
+    for (let t = 0; t < dpLen; t++) {
+      const Vn = new Array(kM).fill(-1e9);
+      for (let k = 0; k < kM; k++) {
+        const r = Number(seriesList[k][seriesList[k].length - dpLen + t] || 0);
+        const u = r / sdArr[k];
+        let bestJ = 0, bestVal = -1e9;
+        for (let j = 0; j < kM; j++) {
+          const val = (j === k ? V[j] : V[j] - swCost);
+          if (val > bestVal) { bestVal = val; bestJ = j; }
+        }
+        Vn[k] = bestVal + u;
+        back[t][k] = bestJ;
+      }
+      V = Vn;
+    }
+    let cur = V.indexOf(Math.max(...V));
+    const counts = new Array(kM).fill(0);
+    const dpRets = new Array(dpLen).fill(0);
+    for (let t = dpLen - 1; t >= 0; t--) {
+      dpRets[t] = Number(seriesList[cur][seriesList[cur].length - dpLen + t] || 0);
+      counts[cur] += 1;
+      cur = back[t][cur];
+    }
+    const maxV = Math.max(...V);
+    const sm = V.map((v) => Math.exp(Math.max(-20, Math.min(0, (v - maxV) * 2.0))));
+    const smSum = sm.reduce((a, b) => a + b, 0) || 1;
+    wM = counts.map((c, i) => 0.65 * (c / dpLen) + 0.35 * (sm[i] / smSum));
+    const wSum = wM.reduce((a, b) => a + b, 0) || 1;
+    wM = wM.map((w) => w / wSum);
+
+    const mu = dpRets.reduce((a, b) => a + b, 0) / dpLen;
+    const sd = Math.sqrt(dpRets.reduce((a, b) => a + (b - mu) * (b - mu), 0) / dpLen) + 1e-12;
+    let cum = 0, pk = 0, minDd = 0;
+    for (const r of dpRets) {
+      cum += Math.log1p(r);
+      if (cum > pk) pk = cum;
+      if (cum - pk < minDd) minDd = cum - pk;
+    }
+    dpSimOut = {
+      ...base.criterion.dp_sim,
+      days: dpLen,
+      sharpe: +(mu / sd * Math.sqrt(252)).toFixed(4),
+      total_ret_pct: +((Math.exp(cum) - 1) * 100).toFixed(2),
+      hit: +(dpRets.filter((r) => r > 0).length / dpLen).toFixed(4),
+      max_dd_pct: +((1 - Math.exp(minDd)) * 100).toFixed(2),
+    };
+  } else {
+    for (let hi = 0; hi < nH; hi++) {
+      const dw = Number(base.criterion.horizons[hi]?.dp_weight ?? (1 / nH));
+      const shs = valid.map((m) => Math.max(0, Number(m.criterion.horizons[hi]?.sharpe ?? 0)));
+      const sSum = shs.reduce((a, b) => a + b, 0) || 1;
+      valid.forEach((_, i) => { wM[i] += dw * (shs[i] / sSum); });
+    }
+    const wSum = wM.reduce((a, b) => a + b, 0) || 1;
+    wM.forEach((_, i) => { wM[i] /= wSum; });
   }
-  const wSum = wM.reduce((a, b) => a + b, 0) || 1;
-  wM.forEach((_, i) => { wM[i] /= wSum; });
 
   const dpAlloc = +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.dp_top100_alloc_pct ?? m.today.mean100_alloc_pct ?? 0), 0).toFixed(1);
   const dpBp = +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.dp_top100_bp ?? m.today.mean_bp ?? 0), 0).toFixed(2);
-  const dpSh = +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.dp_sim?.sharpe ?? 0), 0).toFixed(4);
+  const dpSh = dpSimOut ? dpSimOut.sharpe : +valid.reduce((a, m, i) => a + wM[i] * Number(m.criterion.dp_sim?.sharpe ?? 0), 0).toFixed(4);
   const allVals = valid.flatMap((m) => (m.today.values_bp || []).slice(0, 125));
   const allAllocs = valid.flatMap((m) => (m.today.allocs_pct || []).slice(0, 125));
   const sortedA = [...allAllocs].sort((a, b) => a - b);
@@ -600,7 +665,7 @@ function buildEnsemble(models) {
       pool_kept: valid.reduce((a, m) => a + Number(m.criterion?.pool_kept || 0), 0),
       dp_top100_alloc_pct: dpAlloc,
       dp_top100_bp: dpBp,
-      dp_sim: { ...base.criterion.dp_sim, sharpe: dpSh },
+      dp_sim: dpSimOut || { ...base.criterion.dp_sim, sharpe: dpSh },
       horizons: hDocs,
     },
     wf_6m: wf,
@@ -614,7 +679,7 @@ function briefStats(d) {
   const hits = hs.filter((h) => ((h.mean100_alloc_pct ?? h.mean_alloc_pct ?? 0) >= 0) === (h.actual_oc_pct >= 0)).length;
   const hitStr = hs.length ? `${hits}/${hs.length}(${(hits / hs.length * 100).toFixed(0)}%)` : '-';
   const wfStr = d.wf_6m ? ` · 6M WF <b>${(d.wf_6m.hit_rate * 100).toFixed(1)}%</b>` : '';
-  return `DP <b>${al >= 0 ? '+' : ''}${al}%</b> · 252일 샤프 <b>${dp.sharpe != null ? dp.sharpe.toFixed(2) : '-'}</b> · 1M <b>${hitStr}</b>${wfStr}`;
+  return `DP <b>${al >= 0 ? '+' : ''}${al}%</b> · ${dp.days || 21}일 DP 샤프 <b>${dp.sharpe != null ? dp.sharpe.toFixed(2) : '-'}</b> · 1M <b>${hitStr}</b>${wfStr}`;
 }
 function setMode(m) {
   if (m === 'nl' && !NL_DATA) return;
