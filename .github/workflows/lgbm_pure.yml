@@ -2,7 +2,8 @@ name: lgbm_pure
 
 on:
   schedule:
-    - cron: '45 */6 * * *'
+    - cron: '30 21 * * 1-5'
+    - cron: '50 14 * * 1-5'
   workflow_dispatch:
     inputs:
       trials:

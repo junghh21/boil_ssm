@@ -2,7 +2,8 @@ name: nonlinear_ssm
 
 on:
   schedule:
-    - cron: '30 */6 * * *'
+    - cron: '25 21 * * 1-5'
+    - cron: '45 14 * * 1-5'
   workflow_dispatch:
     inputs:
       trials:

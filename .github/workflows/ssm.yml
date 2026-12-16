@@ -2,7 +2,8 @@ name: ssm
 
 on:
   schedule:
-    - cron: '0 */6 * * *'
+    - cron: '15 21 * * 1-5'
+    - cron: '35 14 * * 1-5'
   workflow_dispatch:
     inputs:
       trials:
